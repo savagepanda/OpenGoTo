@@ -524,4 +524,18 @@ public class AppFolderTests
             try { Directory.Delete(root, true); } catch (IOException) { }
         }
     }
+
+    [Fact]
+    public void The_folders_are_never_in_the_working_folder()
+    {
+        // .NET answers "" for a profile folder that doesn't exist yet (~/.local/share on a fresh Linux);
+        // that must not turn into "OpenGoTo" relative to wherever the server was started.
+        Assert.True(Path.IsPathFullyQualified(OpenGoTo.Core.AppFolders.Root("")));
+        Assert.True(Path.IsPathFullyQualified(OpenGoTo.Core.AppFolders.Root(null)));
+        Assert.True(Path.IsPathFullyQualified(OpenGoTo.Core.AppFolders.Root("relative")));
+        string home = Path.GetFullPath(Path.Combine(Path.GetTempPath(), "home"));
+        Assert.Equal(home, OpenGoTo.Core.AppFolders.Root(home));
+        Assert.True(Path.IsPathFullyQualified(OpenGoTo.Core.AppFolders.Local));
+        Assert.True(Path.IsPathFullyQualified(OpenGoTo.Core.AppFolders.Roaming));
+    }
 }

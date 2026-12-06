@@ -20,7 +20,9 @@ public static class AppFolders
 
     private static string Resolve(Environment.SpecialFolder folder)
     {
-        string root = Environment.GetFolderPath(folder);
+        // DoNotVerify: without it .NET answers "" when the folder doesn't exist yet (~/.local/share on a
+        // fresh Linux, or the service's home), and everything would land in the working folder.
+        string root = Root(Environment.GetFolderPath(folder, Environment.SpecialFolderOption.DoNotVerify));
         lock (Resolved)
         {
             if (Resolved.TryGetValue(root, out var known)) return known;
@@ -29,6 +31,13 @@ public static class AppFolders
             return path;
         }
     }
+
+    /// <summary>
+    /// The profile folder to keep the app's folder in: <paramref name="profile"/> if it is a full path,
+    /// else (no home folder at all) the temporary folder, never the working folder.
+    /// </summary>
+    public static string Root(string? profile) =>
+        !string.IsNullOrEmpty(profile) && Path.IsPathFullyQualified(profile) ? profile : Path.GetTempPath();
 
     /// <summary>
     /// Moves <paramref name="oldPath"/> to <paramref name="newPath"/>; returns the folder to use. If both
