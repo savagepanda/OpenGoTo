@@ -155,7 +155,7 @@ function render() {
 
   sky.setState({
     site: S.site,
-    telescope: t.connected && t.altDeg != null ? { alt: t.altDeg, az: t.azDeg, slewing: t.slewing } : null,
+    telescope: skyTelescope(t),
     selected: sel ? { id: sel.id, ra: sel.raHours, dec: sel.decDeg, title: sel.title } : null,
   });
   map.setState({
@@ -165,6 +165,20 @@ function render() {
     size: S.settings.mapSize,
     connected: t.connected,
   });
+}
+
+// The telescope for the sky view. While the arrow buttons move it, the server sends its speed and how
+// old the reading is, and the view carries it on between readings. `at` (performance.now() clock) is
+// when it was read; the same reading keeps its object, so drawing the page again doesn't restart it.
+let lastSkyScope = null;
+function skyTelescope(t) {
+  if (!t.connected || t.altDeg == null) return lastSkyScope = null;
+  const l = lastSkyScope;
+  if (l && l.alt === t.altDeg && l.az === t.azDeg && l.altRate === (t.altRate ?? 0) && l.azRate === (t.azRate ?? 0) && l.slewing === t.slewing) return l;
+  return lastSkyScope = {
+    alt: t.altDeg, az: t.azDeg, slewing: t.slewing,
+    altRate: t.altRate ?? 0, azRate: t.azRate ?? 0, at: performance.now() - (t.positionAgeMs || 0),
+  };
 }
 
 const cap = s => s ? s[0].toUpperCase() + s.slice(1) : s;
@@ -382,9 +396,13 @@ $("stopBtn").onclick = () => api("stop", {}).then(report).catch(fail);
 
 // Hold-to-move: the server stops the axis if the repeats stop (page closed, network gone).
 const held = {};
+// Numbered, so the server can ignore a move that arrives after the stop sent later.
+const moveClient = Math.random().toString(36).slice(2) + Date.now().toString(36);
+let moveSeq = 0;
+const sendMove = (axis, dir) => api("move", { axis, dir, client: moveClient, seq: ++moveSeq });
 function startMove(axis, dir, button) {
   if (held[axis]) return;
-  const send = d => api("move", { axis, dir: d }).catch(fail);
+  const send = d => sendMove(axis, d).catch(fail);
   send(dir);
   held[axis] = { dir, button, timer: setInterval(() => send(dir), 250) };
   button && button.classList.add("held");
@@ -395,7 +413,9 @@ function stopMove(axis) {
   clearInterval(h.timer);
   delete held[axis];
   h.button && h.button.classList.remove("held");
-  api("move", { axis, dir: 0 }).catch(fail);
+  sendMove(axis, 0).catch(fail);
+  // Let go of everything: stop the view where it has got to, not where the last reading was.
+  if (!Object.keys(held).length) sky.stopTelescope();
 }
 document.querySelectorAll("#pad .pad").forEach(b => {
   b.addEventListener("pointerdown", e => { b.setPointerCapture(e.pointerId); startMove(b.dataset.axis, +b.dataset.dir, b); });

@@ -546,11 +546,28 @@ class SkyView {
     const siteChanged = !this.site || site.latitudeDeg !== this.site.latitudeDeg || site.longitudeDeg !== this.site.longitudeDeg;
     this.site = site;
     if (siteChanged) { this.bodiesMs = 0; }
+    // After the buttons are let go, readings taken before then are behind where the view stopped: skip them.
+    if (telescope && this.stoppedAt != null && telescope.at != null && telescope.at < this.stoppedAt) telescope = this.telescope;
+    else this.stoppedAt = null;
     this.telescope = telescope;
     const selChanged = (this.selected && this.selected.id) !== (selected && selected.id);
     this.selected = selected;
     if (selChanged || siteChanged) this.rebuildGuide();
     this.invalidate();
+  }
+  /** The arrow buttons were let go: hold the telescope where the view has carried it, until a newer reading. */
+  stopTelescope() {
+    const tel = this.telescope;
+    if (!tel || !(tel.altRate || tel.azRate)) return;
+    const now = performance.now(), p = this.predicted(tel, now);
+    this.telescope = { ...tel, alt: p.alt, az: p.az, altRate: 0, azRate: 0, at: now };
+    this.stoppedAt = now;
+  }
+  /** Where the telescope is at time `now` (performance.now() clock): carried on at its speed, up to a moment past the reading. */
+  predicted(tel, now) {
+    if (!(tel.altRate || tel.azRate) || tel.at == null) return tel;
+    const ahead = Math.min(Math.max((now - tel.at) / 1000, 0), 0.75);
+    return { alt: Math.max(-90, Math.min(90, tel.alt + tel.altRate * ahead)), az: norm360(tel.az + tel.azRate * ahead) };
   }
   setOptions(o) { this.opts = { ...o }; this.invalidate(); }
   setTimeOffset(h) { this.timeOffset = h; this.rebuildGuide(); this.invalidate(); }
@@ -661,8 +678,10 @@ class SkyView {
     const dt = this.lastFrame ? Math.min((t - this.lastFrame) / 1000, 1) : 10;
     this.lastFrame = t;
     if (!this.site) return;
-    // Ease the telescope towards the reported position (the mount is polled once a second).
-    const target = this.telescope || { alt: 0, az: 0 }, k = 1 - Math.exp(-dt * 3.5);
+    // Ease the telescope towards the reported position (the mount is polled once a second). While the arrow
+    // buttons move it, towards where it has got to since the reading, and more briskly, so it keeps up.
+    const tel = this.telescope, moving = !!(tel && (tel.altRate || tel.azRate));
+    const target = tel ? this.predicted(tel, t) : { alt: 0, az: 0 }, k = 1 - Math.exp(-dt * (moving ? 12 : 3.5));
     const dAz = norm180(target.az - this.shownAz), dAlt = target.alt - this.shownAlt;
     if (Math.abs(dAz) > 1e-4 || Math.abs(dAlt) > 1e-4) { this.shownAz = norm360(this.shownAz + dAz * k); this.shownAlt += dAlt * k; this.invalidate(); }
     for (const o of this.others) {
