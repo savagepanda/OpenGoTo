@@ -537,17 +537,21 @@ function padHtml() {
 }
 
 // Hold-to-move: the move is repeated while held; the server stops the axis if the repeats stop.
+// Numbered, so the server can ignore a move that arrives after the stop sent later.
 const holds = new Set();
+const moveClient = Math.random().toString(36).slice(2) + Date.now().toString(36);
+let moveSeq = 0;
+const sendMove = (axis, dir) => api("move", { axis, dir, client: moveClient, seq: ++moveSeq });
 function bindPad(root) {
   for (const btn of root.querySelectorAll(".pad button")) {
     const axis = btn.dataset.axis, dir = +btn.dataset.dir;
     const h = { btn, timer: null };
-    const send = () => api("move", { axis, dir }).catch(() => {});
+    const send = () => sendMove(axis, dir).catch(() => {});
     h.end = () => {
       if (!h.timer) return;
       clearInterval(h.timer); h.timer = null; holds.delete(h);
       btn.classList.remove("held");
-      api("move", { axis, dir: 0 }).catch(() => {});
+      sendMove(axis, 0).catch(() => {});
     };
     btn.addEventListener("pointerdown", e => {
       e.preventDefault();

@@ -288,6 +288,22 @@ public sealed class PhoneApiTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task A_move_that_arrives_after_its_stop_is_ignored()
+    {
+        // The page sent move (1), a repeat (2) and the stop (3); the repeat got there last.
+        await _http.PostAsJsonAsync("api/move", new { axis = "az", dir = 1, client = "page-a", seq = 1 });
+        await _http.PostAsJsonAsync("api/move", new { axis = "az", dir = 0, client = "page-a", seq = 3 });
+        await _http.PostAsJsonAsync("api/move", new { axis = "az", dir = 1, client = "page-a", seq = 2 });
+        Assert.Equal(["move Azimuth 1", "move Azimuth 0"], _bridge.Calls.ToArray());
+
+        // Another page, and the same page's next press, still move.
+        await _http.PostAsJsonAsync("api/move", new { axis = "az", dir = -1, client = "page-b", seq = 1 });
+        await _http.PostAsJsonAsync("api/move", new { axis = "az", dir = 0, client = "page-b", seq = 2 });
+        await _http.PostAsJsonAsync("api/move", new { axis = "az", dir = 1, client = "page-a", seq = 4 });
+        Assert.Equal(["move Azimuth 1", "move Azimuth 0", "move Azimuth -1", "move Azimuth 0", "move Azimuth 1"], _bridge.Calls.ToArray());
+    }
+
+    [Fact]
     public async Task Bad_move_requests_are_refused()
     {
         var r = await _http.PostAsJsonAsync("api/move", new { axis = "roll", dir = 1 });

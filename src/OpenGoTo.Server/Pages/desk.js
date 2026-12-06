@@ -382,9 +382,13 @@ $("stopBtn").onclick = () => api("stop", {}).then(report).catch(fail);
 
 // Hold-to-move: the server stops the axis if the repeats stop (page closed, network gone).
 const held = {};
+// Numbered, so the server can ignore a move that arrives after the stop sent later.
+const moveClient = Math.random().toString(36).slice(2) + Date.now().toString(36);
+let moveSeq = 0;
+const sendMove = (axis, dir) => api("move", { axis, dir, client: moveClient, seq: ++moveSeq });
 function startMove(axis, dir, button) {
   if (held[axis]) return;
-  const send = d => api("move", { axis, dir: d }).catch(fail);
+  const send = d => sendMove(axis, d).catch(fail);
   send(dir);
   held[axis] = { dir, button, timer: setInterval(() => send(dir), 250) };
   button && button.classList.add("held");
@@ -395,7 +399,7 @@ function stopMove(axis) {
   clearInterval(h.timer);
   delete held[axis];
   h.button && h.button.classList.remove("held");
-  api("move", { axis, dir: 0 }).catch(fail);
+  sendMove(axis, 0).catch(fail);
 }
 document.querySelectorAll("#pad .pad").forEach(b => {
   b.addEventListener("pointerdown", e => { b.setPointerCapture(e.pointerId); startMove(b.dataset.axis, +b.dataset.dir, b); });

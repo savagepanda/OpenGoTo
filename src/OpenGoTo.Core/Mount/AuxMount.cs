@@ -35,12 +35,20 @@ public sealed class AuxMount : IMount
     private readonly ITransport _transport;
     private readonly Func<ObserverLocation> _site;
     private readonly Func<DateTime> _clock;
-    private readonly SemaphoreSlim _requestLock = new(1, 1);
+    /// <summary>A position read this recently, with nothing moving the telescope, is good enough to check an arrow move against the limits.</summary>
+    private static readonly TimeSpan RecentAnglesMaxAge = TimeSpan.FromSeconds(1);
+
+    private readonly PriorityGate _requestGate = new();
     private readonly AuxPacketParser _parser = new();
     private readonly ConcurrentDictionary<(byte Device, byte Command), TaskCompletionSource<AuxPacket>> _pending = new();
     private readonly CancellationTokenSource _lifetime = new();
     private readonly int[] _axisRates = new int[2];
     private readonly int[] _lastGuideRate = [int.MinValue, int.MinValue];
+    // Each arrow move or stop of an axis gets a new number, so a start that is still on its way when a
+    // stop comes in can tell it was overtaken and doesn't set the motor going after the stop.
+    private readonly Lock _moveSync = new();
+    private readonly int[] _moveGeneration = new int[2];
+    private volatile AnglesReading? _lastAngles;
     private ByteInbox? _inbox;
     private Task? _trackingLoop;
     private Task? _limitLoop;
@@ -245,34 +253,59 @@ public sealed class AuxMount : IMount
 
     private double ArrowMinAltitudeDeg => Math.Min(MinGotoAltitudeDeg, LowestLandmarkAltDeg - 1);
 
+    /// <summary>
+    /// Starts (rate ±1..9) or stops (0) an axis for the arrow buttons. Each call overtakes the ones before
+    /// it for that axis: starting takes several requests, and on a slow link the button can be let go
+    /// before they are done. The stop is sent at once, and the start then gives up instead of setting
+    /// the motor going after it.
+    /// </summary>
     public async Task MoveAxisAsync(MountAxis axis, int rate, CancellationToken ct)
     {
         rate = Math.Clamp(rate, -9, 9);
+        int a = (int)axis;
         byte device = axis == MountAxis.Azimuth ? AuxDevice.AzmMotor : AuxDevice.AltMotor;
-        if (rate != 0) await StopFollowingAsync().ConfigureAwait(false);
-        if (rate != 0 && StopAtAltitudeLimits && Alignment.IsAligned)
+        int generation;
+        lock (_moveSync) generation = ++_moveGeneration[a];
+        bool StillWanted()
         {
-            var (motorAz, motorAlt) = await GetMotorAnglesAsync(ct).ConfigureAwait(false);
+            lock (_moveSync) return _moveGeneration[a] == generation;
+        }
+
+        if (rate == 0)
+        {
+            await RequestAsync(device, AuxCommand.MovePos, [0], ct, urgent: true).ConfigureAwait(false);
+            lock (_moveSync)
+            {
+                if (_moveGeneration[a] != generation) return; // pressed again meanwhile: that start owns the axis now
+                _axisRates[a] = 0;
+            }
+            if (_axisRates[0] == 0 && _axisRates[1] == 0)
+                await TrackCurrentPositionAsync(ct).ConfigureAwait(false);
+            return;
+        }
+
+        await StopFollowingAsync().ConfigureAwait(false);
+        if (StopAtAltitudeLimits && Alignment.IsAligned)
+        {
+            var (motorAz, motorAlt) = await GetRecentMotorAnglesAsync(ct).ConfigureAwait(false);
             if (MoveLimitProblem(axis, rate, motorAz, motorAlt) is { } problem)
             {
                 Log?.Invoke(this, $"Not moving: {problem}");
                 return;
             }
         }
-        if (rate != 0)
+        await StopGotoAsync().ConfigureAwait(false);
+        lock (_moveSync)
         {
-            await StopGotoAsync().ConfigureAwait(false);
-            _axisRates[(int)axis] = rate;
-            await SetGuideRateAsync(device, 0, ct).ConfigureAwait(false);
+            if (_moveGeneration[a] != generation) return;
+            _axisRates[a] = rate; // tracking leaves this axis alone from here on
         }
-        byte cmd = rate >= 0 ? AuxCommand.MovePos : AuxCommand.MoveNeg;
-        await RequestAsync(device, cmd, [(byte)Math.Abs(rate)], ct).ConfigureAwait(false);
-        _axisRates[(int)axis] = rate;
-
-        if (_axisRates[0] == 0 && _axisRates[1] == 0)
-            await TrackCurrentPositionAsync(ct).ConfigureAwait(false);
-        else
-            _track = null;
+        await SetGuideRateAsync(device, 0, ct, urgent: true).ConfigureAwait(false);
+        byte cmd = rate > 0 ? AuxCommand.MovePos : AuxCommand.MoveNeg;
+        // Checked once the connection is ours, so nothing for this axis can slip in between.
+        if (await RequestCoreAsync(device, cmd, [(byte)Math.Abs(rate)], urgent: true, StillWanted, ct).ConfigureAwait(false) is null)
+            return; // let go meanwhile: the stop that overtook this start has the last word
+        _track = null;
     }
 
     public async Task AbortAsync(CancellationToken ct)
@@ -419,10 +452,16 @@ public sealed class AuxMount : IMount
 
     private async Task StopMotionAsync(CancellationToken ct)
     {
+        // An arrow move still on its way gives up rather than starting the motor again afterwards.
+        lock (_moveSync)
+        {
+            _moveGeneration[0]++;
+            _moveGeneration[1]++;
+        }
         foreach (byte device in new[] { AuxDevice.AzmMotor, AuxDevice.AltMotor })
         {
-            await RequestAsync(device, AuxCommand.MovePos, [0], ct).ConfigureAwait(false);
-            await SetGuideRateAsync(device, 0, ct).ConfigureAwait(false);
+            await RequestAsync(device, AuxCommand.MovePos, [0], ct, urgent: true).ConfigureAwait(false);
+            await SetGuideRateAsync(device, 0, ct, urgent: true).ConfigureAwait(false);
         }
         _axisRates[0] = _axisRates[1] = 0;
     }
@@ -484,14 +523,14 @@ public sealed class AuxMount : IMount
     }
 
     /// <summary>Guide rates are 24-bit magnitudes in units of 1/1024 arcsec per second; the command gives the sign.</summary>
-    private async Task SetGuideRateAsync(byte device, double arcsecPerSec, CancellationToken ct)
+    private async Task SetGuideRateAsync(byte device, double arcsecPerSec, CancellationToken ct, bool urgent = false)
     {
         arcsecPerSec = Math.Clamp(arcsecPerSec, -MaxTrackRateArcsecPerSec, MaxTrackRateArcsecPerSec);
         int value = (int)Math.Round(arcsecPerSec * 1024);
         int index = device == AuxDevice.AzmMotor ? 0 : 1;
         if (value == _lastGuideRate[index]) return;
         byte cmd = value < 0 ? AuxCommand.SetNegGuideRate : AuxCommand.SetPosGuideRate;
-        await RequestAsync(device, cmd, AuxPacket.Int24(Math.Min(Math.Abs(value), 0xFFFFF0)), ct).ConfigureAwait(false);
+        await RequestAsync(device, cmd, AuxPacket.Int24(Math.Min(Math.Abs(value), 0xFFFFF0)), ct, urgent).ConfigureAwait(false);
         _lastGuideRate[index] = value;
     }
 
@@ -519,7 +558,7 @@ public sealed class AuxMount : IMount
                     if (rate == 0 || MoveLimitProblem(axis, rate, motorAz, motorAlt) is not { } problem) continue;
                     if (_axisRates[(int)axis] != rate) continue; // the button was let go or changed meanwhile
                     byte device = axis == MountAxis.Azimuth ? AuxDevice.AzmMotor : AuxDevice.AltMotor;
-                    await RequestAsync(device, AuxCommand.MovePos, [0], ct).ConfigureAwait(false);
+                    await RequestAsync(device, AuxCommand.MovePos, [0], ct, urgent: true).ConfigureAwait(false);
                     _axisRates[(int)axis] = 0;
                     Log?.Invoke(this, $"Stopped: {problem}");
                     if (_axisRates[0] == 0 && _axisRates[1] == 0) await TrackCurrentPositionAsync(ct).ConfigureAwait(false);
@@ -630,7 +669,7 @@ public sealed class AuxMount : IMount
             finally
             {
                 using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(5));
-                await RequestAsync(device, AuxCommand.MovePos, [0], stop.Token).ConfigureAwait(false);
+                await RequestAsync(device, AuxCommand.MovePos, [0], stop.Token, urgent: true).ConfigureAwait(false);
             }
         }
         throw new InvalidOperationException("GoTo stopped: could not turn the motor the short way to the target.");
@@ -638,11 +677,31 @@ public sealed class AuxMount : IMount
 
     // --- motor angles -----------------------------------------------------------------------
 
+    private sealed record AnglesReading(double Az, double Alt, long Tick, bool AtRest);
+
+    private bool TelescopeAtRest => !IsGotoInProgress && !_following && _axisRates[0] == 0 && _axisRates[1] == 0;
+
     private async Task<(double az, double alt)> GetMotorAnglesAsync(CancellationToken ct)
     {
+        bool atRest = TelescopeAtRest;
         var az = await RequestAsync(AuxDevice.AzmMotor, AuxCommand.GetPosition, [], ct).ConfigureAwait(false);
         var alt = await RequestAsync(AuxDevice.AltMotor, AuxCommand.GetPosition, [], ct).ConfigureAwait(false);
-        return (StepsToDegrees(az.DataAsInt()), AstroMath.Normalize180(StepsToDegrees(alt.DataAsInt())));
+        var angles = (StepsToDegrees(az.DataAsInt()), AstroMath.Normalize180(StepsToDegrees(alt.DataAsInt())));
+        _lastAngles = new AnglesReading(angles.Item1, angles.Item2, Environment.TickCount64, atRest && TelescopeAtRest);
+        return angles;
+    }
+
+    /// <summary>
+    /// The motor angles, from the last reading if it is under a second old and nothing was moving the
+    /// telescope then or since (tracking is slow enough not to matter). Saves an arrow press two round
+    /// trips on a slow link; the limit check while moving reads the motors afresh.
+    /// </summary>
+    private Task<(double az, double alt)> GetRecentMotorAnglesAsync(CancellationToken ct)
+    {
+        if (_lastAngles is { AtRest: true } last && TelescopeAtRest &&
+            Environment.TickCount64 - last.Tick < RecentAnglesMaxAge.TotalMilliseconds)
+            return Task.FromResult((last.Az, last.Alt));
+        return GetMotorAnglesAsync(ct);
     }
 
     public static double StepsToDegrees(int steps) => AstroMath.Normalize360(steps * DegPerStep);
@@ -670,11 +729,20 @@ public sealed class AuxMount : IMount
         }
     }
 
-    private async Task<AuxPacket> RequestAsync(byte device, byte command, byte[] data, CancellationToken ct)
+    private async Task<AuxPacket> RequestAsync(byte device, byte command, byte[] data, CancellationToken ct, bool urgent = false) =>
+        (await RequestCoreAsync(device, command, data, urgent, null, ct).ConfigureAwait(false))!;
+
+    /// <summary>
+    /// Sends a request and waits for its reply, one request at a time. <paramref name="urgent"/> ones
+    /// (moving and stopping) go ahead of the others waiting. With <paramref name="onlyIf"/>, that is
+    /// asked once the connection is free, and if it says no, nothing is sent and the result is null.
+    /// </summary>
+    private async Task<AuxPacket?> RequestCoreAsync(byte device, byte command, byte[] data, bool urgent, Func<bool>? onlyIf, CancellationToken ct)
     {
-        await _requestLock.WaitAsync(ct).ConfigureAwait(false);
+        await _requestGate.WaitAsync(urgent, ct).ConfigureAwait(false);
         try
         {
+            if (onlyIf is not null && !onlyIf()) return null;
             for (int attempt = 1; ; attempt++)
             {
                 var tcs = new TaskCompletionSource<AuxPacket>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -696,7 +764,7 @@ public sealed class AuxMount : IMount
         }
         finally
         {
-            _requestLock.Release();
+            _requestGate.Release();
         }
     }
 

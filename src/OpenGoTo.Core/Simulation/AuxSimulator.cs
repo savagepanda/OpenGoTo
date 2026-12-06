@@ -42,6 +42,9 @@ public sealed class AuxSimulator : IAsyncDisposable
     public double GotoSlowDegPerSec { get; set; } = 0.5;
     public int PacketsReceived { get; private set; }
 
+    /// <summary>How long each packet takes to arrive and be acted on, like a slow WiFi link (default none).</summary>
+    public TimeSpan Latency { get; set; } = TimeSpan.Zero;
+
     /// <summary>How a GoTo gets to its target (it isn't known which the real controllers do).</summary>
     public AuxGotoPath GotoPath { get; set; } = AuxGotoPath.Shortest;
 
@@ -166,6 +169,7 @@ public sealed class AuxSimulator : IAsyncDisposable
                 if (n == 0) return;
                 foreach (var packet in parser.Feed(buffer.AsSpan(0, n)))
                 {
+                    if (Latency > TimeSpan.Zero) await Task.Delay(Latency, _cts.Token).ConfigureAwait(false);
                     PacketsReceived++;
                     await stream.WriteAsync(packet.Encode(), _cts.Token).ConfigureAwait(false); // bus echo
                     var reply = Handle(packet);

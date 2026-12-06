@@ -285,6 +285,117 @@ public class MountIntegrationTests
     }
 
     [Fact]
+    public async Task Aux_LettingGoWhileTheStartIsOnItsWayLeavesTheMotorStopped()
+    {
+        await using var sim = new AuxSimulator { Latency = TimeSpan.FromMilliseconds(150) };
+        sim.Start();
+        await using var mount = new AuxMount(new TcpTransport("127.0.0.1", sim.Port), () => Site);
+        await mount.ConnectAsync(CancellationToken.None);
+
+        // A start sets the guide rate and then moves: two round trips. The button is let go during the first.
+        var start = mount.MoveAxisAsync(MountAxis.Azimuth, 9, CancellationToken.None);
+        await Task.Delay(60);
+        await mount.MoveAxisAsync(MountAxis.Azimuth, 0, CancellationToken.None);
+        await start;
+        await Task.Delay(500);
+
+        Assert.False(sim.IsMoving(MountAxis.Azimuth), "the start must not reach the motor after the stop");
+        Assert.False((await mount.GetStatusAsync(CancellationToken.None)).IsSlewing);
+    }
+
+    [Fact]
+    public async Task Aux_StopOvertakesAStartWhileAligned()
+    {
+        await using var sim = new AuxSimulator();
+        sim.Start();
+        await using var mount = new AuxMount(new TcpTransport("127.0.0.1", sim.Port), () => Site);
+        await mount.ConnectAsync(CancellationToken.None);
+        var hidden = new HiddenMount(0, 0, 0, 0, 1);
+        var star = SkyAt(40, 100);
+        PointSimulatorAt(sim, hidden, star);
+        await mount.SyncAsync(star, CancellationToken.None);
+        sim.Latency = TimeSpan.FromMilliseconds(150);
+
+        var start = mount.MoveAxisAsync(MountAxis.Altitude, 9, CancellationToken.None);
+        await Task.Delay(60);
+        await mount.MoveAxisAsync(MountAxis.Altitude, 0, CancellationToken.None);
+        await start;
+        await Task.Delay(500);
+
+        Assert.False(sim.IsMoving(MountAxis.Altitude));
+    }
+
+    [Fact]
+    public async Task Aux_StopButtonOvertakesAStartOnItsWay()
+    {
+        await using var sim = new AuxSimulator { Latency = TimeSpan.FromMilliseconds(150) };
+        sim.Start();
+        await using var mount = new AuxMount(new TcpTransport("127.0.0.1", sim.Port), () => Site);
+        await mount.ConnectAsync(CancellationToken.None);
+
+        var start = mount.MoveAxisAsync(MountAxis.Azimuth, 9, CancellationToken.None);
+        await Task.Delay(60);
+        await mount.AbortAsync(CancellationToken.None);
+        await start;
+        await Task.Delay(500);
+
+        Assert.False(sim.IsMoving(MountAxis.Azimuth), "Stop must win over an arrow press still on its way");
+    }
+
+    [Fact]
+    public async Task Aux_PressingAgainRightAfterLettingGoStillMoves()
+    {
+        await using var sim = new AuxSimulator { Latency = TimeSpan.FromMilliseconds(100) };
+        sim.Start();
+        await using var mount = new AuxMount(new TcpTransport("127.0.0.1", sim.Port), () => Site);
+        await mount.ConnectAsync(CancellationToken.None);
+
+        var first = mount.MoveAxisAsync(MountAxis.Azimuth, 9, CancellationToken.None);
+        await Task.Delay(40);
+        var stop = mount.MoveAxisAsync(MountAxis.Azimuth, 0, CancellationToken.None);
+        var second = mount.MoveAxisAsync(MountAxis.Azimuth, -9, CancellationToken.None);
+        await Task.WhenAll(first, stop, second);
+        await Task.Delay(300);
+
+        Assert.True(sim.IsMoving(MountAxis.Azimuth), "the last press should win");
+        double a = sim.GetMotorDegrees(MountAxis.Azimuth);
+        await Task.Delay(300);
+        Assert.True(Normalize180(sim.GetMotorDegrees(MountAxis.Azimuth) - a) < 0, "moving the way of the last press");
+        await mount.MoveAxisAsync(MountAxis.Azimuth, 0, CancellationToken.None);
+        Assert.False(sim.IsMoving(MountAxis.Azimuth));
+    }
+
+    [Fact]
+    public async Task PriorityGate_LetsUrgentWaitersGoFirstAndSkipsCancelledOnes()
+    {
+        var gate = new PriorityGate();
+        await gate.WaitAsync(false, CancellationToken.None);
+        var order = new List<string>();
+        Task Enter(string name, bool urgent, CancellationToken ct = default) =>
+            gate.WaitAsync(urgent, ct).ContinueWith(t =>
+            {
+                if (t.IsCanceled) return;
+                lock (order) order.Add(name);
+                gate.Release();
+            }, TaskScheduler.Default);
+
+        using var cts = new CancellationTokenSource();
+        var n1 = Enter("normal 1", false);
+        var gone = gate.WaitAsync(false, cts.Token);
+        var n2 = Enter("normal 2", false);
+        var u = Enter("urgent", true);
+        await cts.CancelAsync();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => gone);
+
+        gate.Release();
+        await Task.WhenAll(n1, n2, u).WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Equal(["urgent", "normal 1", "normal 2"], order);
+
+        // Free again: the next caller gets straight in.
+        Assert.True(gate.WaitAsync(false, CancellationToken.None).IsCompletedSuccessfully);
+    }
+
+    [Fact]
     public async Task Aux_PointingCorrectionMovesTheTelescope()
     {
         await using var sim = new AuxSimulator { GotoSlowDegPerSec = 2 };

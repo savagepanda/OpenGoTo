@@ -18,7 +18,9 @@ namespace OpenGoTo.Core.Phone;
 /// <para>
 /// Moving is hold-to-move: the page repeats the move request while a button is held, and if the
 /// repeats stop (the phone locks, loses WiFi or the page is closed) the axis is stopped after
-/// <see cref="MoveTimeout"/>.
+/// <see cref="MoveTimeout"/>. Requests can overtake each other on the way, so a page numbers its move
+/// requests (<c>client</c> and <c>seq</c>), and one older than the last seen from that page for that
+/// axis is ignored: a repeat that arrives after the stop must not start the axis again.
 /// </para>
 /// <para>
 /// <c>api/events</c> is a stream of server-sent events: the <see cref="PhoneState"/> every time it
@@ -32,6 +34,7 @@ public sealed class PhoneApi : IAsyncDisposable
     private readonly byte[] _key;
     private readonly Lock _gate = new();
     private readonly Dictionary<MountAxis, (int Direction, long Stamp)> _held = [];
+    private readonly Dictionary<(string Client, MountAxis Axis), long> _lastSeq = [];
     private readonly CancellationTokenSource _stop = new();
     private Task? _watchdog;
 
@@ -84,7 +87,7 @@ public sealed class PhoneApi : IAsyncDisposable
         api.MapPost("/move", async (HttpContext c, MoveRequest req) =>
         {
             if (ParseAxis(req.Axis) is not { } axis || req.Dir is < -1 or > 1) return Results.BadRequest();
-            await Of(c).MoveAsync(axis, req.Dir);
+            await Of(c).MoveAsync(axis, req.Dir, req.Client, req.Seq);
             return Results.Ok(new PhoneResult(true, ""));
         });
         api.MapPost("/stop", Handler(async c =>
@@ -213,11 +216,18 @@ public sealed class PhoneApi : IAsyncDisposable
         _ => null,
     };
 
-    private async Task MoveAsync(MountAxis axis, int direction)
+    private async Task MoveAsync(MountAxis axis, int direction, string? client, long seq)
     {
         bool start;
         lock (_gate)
         {
+            if (!string.IsNullOrEmpty(client) && seq > 0)
+            {
+                if (client.Length > 64) client = client[..64];
+                if (_lastSeq.TryGetValue((client, axis), out long last) && seq <= last) return; // overtaken by a later request
+                if (_lastSeq.Count > 256) _lastSeq.Clear(); // pages come and go; forgetting old ones is harmless
+                _lastSeq[(client, axis)] = seq;
+            }
             bool had = _held.TryGetValue(axis, out var previous);
             if (direction == 0)
             {
@@ -326,7 +336,8 @@ public sealed class PhoneApi : IAsyncDisposable
         }
     }
 
-    private sealed record MoveRequest(string? Axis, int Dir);
+    /// <summary>An arrow button: direction -1, 0 (stop) or 1. <c>Client</c> and <c>Seq</c> number a page's requests (optional).</summary>
+    private sealed record MoveRequest(string? Axis, int Dir, string? Client = null, long Seq = 0);
     private sealed record RateRequest(int Rate);
     private sealed record IdRequest(string? Id);
     private sealed record AimRequest(double Alt, double Az, bool Track);
