@@ -27,7 +27,9 @@ public sealed record DeskTelescope(
     bool Connected, bool Busy, bool CanConnect, string ConnectionStatus, string State, bool Tracking, bool Slewing,
     string Ra, string Dec, string Alt, string Az, double? AltDeg, double? AzDeg, string AlignmentInfo, int Rate,
     bool IsAux, bool Equatorial, string PadUp, string PadDown, string PadLeft, string PadRight,
-    bool Following, string FollowText, string? FollowTargetId, string? FollowUnsupported);
+    bool Following, string FollowText, string? FollowTargetId, string? FollowUnsupported,
+    // While the arrow buttons move it: its speed across the sky (°/s) and how old AltDeg/AzDeg are (ms), so the view can keep up.
+    double? AltRate, double? AzRate, int PositionAgeMs);
 
 public sealed record DeskConnectionOption(string Kind, string Label, string Help, bool UsesNetwork, bool UsesSerial, bool UsesAscomDriver, bool UsesAlpaca, bool Available);
 

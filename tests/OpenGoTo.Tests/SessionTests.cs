@@ -55,6 +55,44 @@ public class SessionTests
     }
 
     [Fact]
+    public async Task Position_is_read_often_while_an_arrow_button_is_held()
+    {
+        using var context = new SessionContext();
+        var session = await context.InvokeAsync(() => new TelescopeSession(TestSettings(), new FixedAnswerPrompt(true)));
+        try
+        {
+            await context.InvokeAsync(() => session.ConnectCommand.ExecuteAsync(null));
+            int reads = 0;
+            await context.InvokeAsync(() =>
+            {
+                session.PropertyChanged += (_, e) => { if (e.PropertyName == nameof(TelescopeSession.TelescopePosition)) reads++; };
+                return 0;
+            });
+
+            await context.InvokeAsync(() => session.StartMoveAsync(OpenGoTo.Core.Mount.MountAxis.Azimuth, 1));
+            await Task.Delay(1000);
+            int whileHeld = await context.InvokeAsync(() => reads);
+            var rate = await context.InvokeAsync(() => session.TelescopeRate);
+            await context.InvokeAsync(() => session.StopMoveAsync(OpenGoTo.Core.Mount.MountAxis.Azimuth));
+
+            Assert.True(whileHeld >= 5, $"only {whileHeld} readings in the second the button was held");
+            Assert.NotNull(rate);
+            Assert.True(rate.AzDegPerSec > 0.5, $"azimuth speed {rate.AzDegPerSec}°/s");
+
+            // Once it has stopped, readings go back to once a second and there is no speed to carry on with.
+            await Task.Delay(2000);
+            Assert.Null(await context.InvokeAsync(() => session.TelescopeRate));
+            int before = await context.InvokeAsync(() => reads);
+            await Task.Delay(1000);
+            Assert.True(await context.InvokeAsync(() => reads) - before <= 2);
+        }
+        finally
+        {
+            await context.InvokeAsync(session.ShutdownAsync);
+        }
+    }
+
+    [Fact]
     public async Task Answering_no_cancels_the_align()
     {
         using var context = new SessionContext();

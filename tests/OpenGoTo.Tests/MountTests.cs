@@ -366,6 +366,41 @@ public class MountIntegrationTests
     }
 
     [Fact]
+    public async Task Aux_StatusGivesTheArrowMoveSpeedAcrossTheSky()
+    {
+        await using var sim = new AuxSimulator();
+        sim.Start();
+        // Two stars of a reversed motor look like a badly tilted tripod until the third shows which way it turns.
+        await using var mount = new AuxMount(new TcpTransport("127.0.0.1", sim.Port), () => Site) { CheckAlignment = false };
+        await mount.ConnectAsync(CancellationToken.None);
+        // An azimuth motor that turns the other way from the sky: the speed has to come through the model.
+        var hidden = new HiddenMount(30, 2, -1, 0, -1);
+        foreach (var star in new[] { SkyAt(40, 100), SkyAt(30, 220), SkyAt(50, 330) })
+        {
+            PointSimulatorAt(sim, hidden, star);
+            await mount.SyncAsync(star, CancellationToken.None);
+        }
+        Assert.Null((await mount.GetStatusAsync(CancellationToken.None)).Rate);
+
+        await mount.MoveAxisAsync(MountAxis.Azimuth, 8, CancellationToken.None);
+        await Task.Delay(200);
+        var first = await mount.GetStatusAsync(CancellationToken.None);
+        var t0 = DateTime.UtcNow;
+        await Task.Delay(600);
+        var second = await mount.GetStatusAsync(CancellationToken.None);
+        double secs = (DateTime.UtcNow - t0).TotalSeconds;
+        await mount.MoveAxisAsync(MountAxis.Azimuth, 0, CancellationToken.None);
+
+        Assert.NotNull(first.Rate);
+        double seenAz = Normalize180(second.Horizontal.AzDeg - first.Horizontal.AzDeg) / secs;
+        double seenAlt = (second.Horizontal.AltDeg - first.Horizontal.AltDeg) / secs;
+        Assert.True(Math.Abs(first.Rate.AzDegPerSec - seenAz) < 0.3, $"said {first.Rate.AzDegPerSec:0.00}°/s in azimuth, moved {seenAz:0.00}°/s");
+        Assert.True(Math.Abs(first.Rate.AltDegPerSec - seenAlt) < 0.3, $"said {first.Rate.AltDegPerSec:0.00}°/s in altitude, moved {seenAlt:0.00}°/s");
+        Assert.True(seenAz < -1, "the reversed motor turns the sky azimuth down");
+        Assert.Null((await mount.GetStatusAsync(CancellationToken.None)).Rate);
+    }
+
+    [Fact]
     public async Task PriorityGate_LetsUrgentWaitersGoFirstAndSkipsCancelledOnes()
     {
         var gate = new PriorityGate();

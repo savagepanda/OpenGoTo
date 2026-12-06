@@ -129,7 +129,23 @@ public sealed class AuxMount : IMount
         var eq = Transforms.ToEquatorial(hz, _site(), utc);
         bool slewing = IsGotoInProgress || _axisRates[0] != 0 || _axisRates[1] != 0;
         bool tracking = _trackingEnabled && _track is not null && !slewing;
-        return new MountStatus(eq, hz, slewing, tracking, Alignment.IsAligned, Alignment.Describe());
+        return new MountStatus(eq, hz, slewing, tracking, Alignment.IsAligned, Alignment.Describe(), ArrowRate(motorAz, motorAlt, hz));
+    }
+
+    /// <summary>
+    /// How fast an arrow-button move is carrying the telescope across the sky from here (the motors'
+    /// speeds through the pointing model), so a display can move it smoothly between readings. Null when
+    /// no arrow move is running.
+    /// </summary>
+    private HorizontalRate? ArrowRate(double motorAz, double motorAlt, HorizontalCoordinates hz)
+    {
+        int azRate = _axisRates[0], altRate = _axisRates[1];
+        if (IsGotoInProgress || (azRate == 0 && altRate == 0)) return null;
+        const double dt = 0.5;
+        double azSpeed = Math.Sign(azRate) * AscomMount.SpeedDegPerSec[Math.Abs(azRate)];
+        double altSpeed = Math.Sign(altRate) * AscomMount.SpeedDegPerSec[Math.Abs(altRate)];
+        var ahead = RemoveRefraction(Alignment.MotorToSky(motorAz + azSpeed * dt, motorAlt + altSpeed * dt));
+        return new HorizontalRate((ahead.AltDeg - hz.AltDeg) / dt, AstroMath.Normalize180(ahead.AzDeg - hz.AzDeg) / dt);
     }
 
     public async Task GotoAsync(EquatorialCoordinates target, CancellationToken ct)

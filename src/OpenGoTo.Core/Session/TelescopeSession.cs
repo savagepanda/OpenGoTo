@@ -425,6 +425,7 @@ public partial class TelescopeSession : ObservableObject
         ConnectionStatus = "Not connected";
         MountState = "-";
         MountRa = MountDec = MountAlt = MountAz = "-";
+        TelescopeRate = null;
         TelescopePosition = null;
         IsSlewing = false;
         AlignmentInfo = "";
@@ -495,6 +496,10 @@ public partial class TelescopeSession : ObservableObject
     [ObservableProperty] private bool _isTracking;
     /// <summary>Where the telescope is pointing (for the sky and 3D views); null when not connected.</summary>
     [ObservableProperty] private HorizontalCoordinates? _telescopePosition;
+    /// <summary>How fast the arrow buttons are moving <see cref="TelescopePosition"/>, when the mount says; null otherwise.</summary>
+    public HorizontalRate? TelescopeRate { get; private set; }
+    /// <summary>When <see cref="TelescopePosition"/> was read (<see cref="Environment.TickCount64"/>).</summary>
+    public long PositionReadTick { get; private set; }
     [ObservableProperty] private bool _isSlewing;
     [ObservableProperty] private string _localTime = "";
     [ObservableProperty] private string _siderealTime = "";
@@ -525,9 +530,13 @@ public partial class TelescopeSession : ObservableObject
         _polling = true;
         try
         {
+            long asked = Environment.TickCount64;
             var s = await _mount.GetStatusAsync(Timeout(8));
             _pollFailures = 0;
             _lastStatus = s;
+            // Set before the position, so whatever its change wakes up sees the matching speed and time.
+            TelescopeRate = s.Rate;
+            PositionReadTick = asked + (Environment.TickCount64 - asked) / 2;
             MountRa = AstroMath.FormatHours(s.Position.RaHours);
             MountDec = AstroMath.FormatDegrees(s.Position.DecDeg);
             MountAlt = AstroMath.FormatDegrees(s.Horizontal.AltDeg);
@@ -577,6 +586,7 @@ public partial class TelescopeSession : ObservableObject
         if (NudgeFollower(axis, direction * (reverse ? -1 : 1))) return;
         int rate = direction * SlewRate * (reverse ? -1 : 1);
         await RunMountActionAsync(m => m.MoveAxisAsync(axis, rate, Timeout(5)), null);
+        _ = PollFastWhileMovingAsync();
     }
 
     public async Task StopMoveAsync(MountAxis axis)
@@ -584,6 +594,37 @@ public partial class TelescopeSession : ObservableObject
         if (_mount is null || !_movingAxes.Remove(axis)) return;
         if (NudgeFollower(axis, 0)) return;
         await StopReliablyAsync(m => m.MoveAxisAsync(axis, 0, Timeout(5)), null);
+        _ = PollFastWhileMovingAsync();
+    }
+
+    /// <summary>A pause between readings while the arrow buttons move the telescope, leaving the link room for them.</summary>
+    private static readonly TimeSpan FastPollGap = TimeSpan.FromMilliseconds(100);
+    /// <summary>How long readings stay fast after the last arrow button is let go, to catch where it stopped.</summary>
+    private const int FastPollAfterMs = 1500;
+    private bool _fastPolling;
+    private long _fastPollUntil;
+
+    /// <summary>
+    /// Reads the position as often as the link allows while an arrow button is held and for a moment
+    /// after, instead of once a second, so the sky view keeps up with the telescope.
+    /// </summary>
+    private async Task PollFastWhileMovingAsync()
+    {
+        _fastPollUntil = Environment.TickCount64 + FastPollAfterMs;
+        if (_fastPolling) return;
+        _fastPolling = true;
+        try
+        {
+            while (_mount is not null && (_movingAxes.Count > 0 || Environment.TickCount64 < _fastPollUntil))
+            {
+                await PollStatusAsync();
+                await Task.Delay(FastPollGap);
+            }
+        }
+        finally
+        {
+            _fastPolling = false;
+        }
     }
 
     [RelayCommand]

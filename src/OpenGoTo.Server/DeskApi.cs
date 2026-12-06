@@ -112,7 +112,10 @@ public static class DeskApi
             new DeskTelescope(s.IsConnected, s.IsBusy, s.CanConnect, s.ConnectionStatus, s.MountState, s.IsTracking, s.IsSlewing,
                 s.MountRa, s.MountDec, s.MountAlt, s.MountAz, s.TelescopePosition?.AltDeg, s.TelescopePosition?.AzDeg, s.AlignmentInfo,
                 s.SlewRate, s.IsAuxConnection, s.IsEquatorial, s.PadUpHint, s.PadDownHint, s.PadLeftHint, s.PadRightHint,
-                s.IsFollowing, s.FollowText, s.FollowTargetId, s.FollowUnsupportedReason),
+                s.IsFollowing, s.FollowText, s.FollowTargetId, s.FollowUnsupportedReason,
+                s.TelescopeRate?.AltDegPerSec, s.TelescopeRate?.AzDegPerSec,
+                // Only while moving: otherwise an age that grows by itself would make every state look new.
+                s.TelescopeRate is null ? 0 : (int)Math.Clamp(Environment.TickCount64 - s.PositionReadTick, 0, 60_000)),
             new DeskConnection(
                 s.SelectedConnection.Kind.ToString(),
                 s.ConnectionOptions.Select(o => new DeskConnectionOption(o.Kind.ToString(), o.Label, o.Help, o.UsesNetwork, o.UsesSerial,
@@ -149,7 +152,10 @@ public static class DeskApi
             rig.Prompt.Pending);
     }
 
-    /// <summary>Server-sent events: the state now, then whenever it changes (at most 5 times a second) or every 5 seconds.</summary>
+    /// <summary>
+    /// Server-sent events: the state now, then whenever it changes (at most 5 times a second, or 20 while
+    /// the arrow buttons move the telescope, so the view keeps up) or every 5 seconds.
+    /// </summary>
     private static async Task StreamAsync(HttpContext c, Rig rig, CancellationToken ct)
     {
         c.Response.ContentType = "text/event-stream";
@@ -166,12 +172,14 @@ public static class DeskApi
             string? last = null;
             while (!ct.IsCancellationRequested)
             {
-                string payload = JsonSerializer.Serialize(await rig.Context.InvokeAsync(() => Build(rig)), json);
+                var state = await rig.Context.InvokeAsync(() => Build(rig));
+                string payload = JsonSerializer.Serialize(state, json);
                 await c.Response.WriteAsync(payload == last ? ": keep-alive\n\n" : $"event: state\ndata: {payload}\n\n", ct);
                 await c.Response.Body.FlushAsync(ct);
                 last = payload;
+                bool moving = state.Telescope.AltRate is not null;
                 await changed.WaitAsync(TimeSpan.FromSeconds(5), ct);
-                await Task.Delay(200, ct);
+                await Task.Delay(moving ? 50 : 200, ct); // gather a burst of changes into one event
             }
         }
         catch (Exception ex) when (ex is OperationCanceledException or IOException)

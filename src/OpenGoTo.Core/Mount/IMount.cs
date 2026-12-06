@@ -13,7 +13,12 @@ public sealed record MountStatus(
     bool IsTracking,
     bool IsAligned,
     /// Human-readable alignment state, e.g. "Aligned by hand controller" or "2-star model, RMS 4.1'".
-    string AlignmentInfo);
+    string AlignmentInfo,
+    /// How fast the arrow buttons are moving the telescope across the sky, when the mount knows; null otherwise.
+    HorizontalRate? Rate = null);
+
+/// <summary>Speed across the sky, degrees per second (azimuth: increasing eastwards).</summary>
+public sealed record HorizontalRate(double AltDegPerSec, double AzDegPerSec);
 
 /// <summary>
 /// A telescope mount. Coordinates passed in and out are apparent coordinates referred to the
