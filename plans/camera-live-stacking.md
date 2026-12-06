@@ -19,6 +19,11 @@ Constraints found:
 - The session runs on one `SessionContext` thread. State reaches the page as JSON over SSE
   (`DeskApi.StreamAsync`), and anything big is fetched separately with a "seq" counter (like `LogSeq`).
 - There is no "GoTo finished" event. Motion is visible as `IsSlewing` and `_movingAxes`.
+- Not every ASCOM camera sends a raw mosaic. Cheap eyepiece cameras whose ASCOM driver sits on top of
+  their USB video (UVC) output, such as the FIBONAX Nova8M considered as a cheap first test camera,
+  send frames that are already in colour (`SensorType.Color`, `ImageArray` as int[x, y, 3]). These
+  are usually 8-bit (MaxADU 255) and already processed by the camera (gamma, noise reduction, maybe
+  JPEG). The pipeline must take these too.
 
 ## Design
 
@@ -30,13 +35,21 @@ shared copies, and its existing tests must stay green.
 - `Similarity.Fit` (from `FitSimilarity`) and `PointGrid`.
 
 New code in the same folder:
-- `RgbImage` (float planes R, G, B, plus W and H) and `RawFrame` (ushort[], W, H, `BayerPattern`,
-  start time (UTC), exposure, gain, bin).
+- `RgbImage` (float planes R, G, B, plus W and H) and `RawFrame` (ushort[], W, H, a `PixelLayout`,
+  `BayerPattern`, MaxAdu, start time (UTC), exposure, gain, bin). `PixelLayout` is `Mosaic` (one
+  plane with a Bayer pattern), `Mono` (one plane) or `Rgb` (three planes, one after another: colour
+  done by the camera).
 - `Debayer.SuperPixel`: each 2×2 cell becomes one RGB pixel. This halves the resolution, which is
   right at 1280–2032 mm: 2.9 µm pixels become about 0.93″/px with the reducer. Mono sensors bin 2×2.
-- `DarkLibrary`: master dark = per-pixel median of N frames, keyed by sensor size, exposure, gain and
-  bin, saved as FITS in `<rig>/camera-darks/`. With no dark, hot pixels are removed instead (a pixel
-  more than kσ above its same-colour neighbours is replaced).
+  `Rgb` frames skip debayering. They are averaged 2×2 instead when the bin setting asks for it and the
+  camera can't bin itself, so the image scale matches.
+- All pixel values are scaled by the frame's MaxAdu to 0..1 on entry, so 8-bit and 16-bit cameras
+  share one set of thresholds (star finding, rejection, stretch).
+- `DarkLibrary`: master dark = per-pixel median of N frames, keyed by sensor size, layout, exposure,
+  gain and bin, saved as FITS in `<rig>/camera-darks/`. With no dark, hot pixels are removed instead (a
+  pixel more than kσ above its same-colour neighbours is replaced; for `Rgb` frames, within each
+  plane). The help article says darks help less on `Rgb` cameras, because their own processing
+  changes the dark signal from frame to frame.
 - `FrameAligner`: finds stars on the green channel and keeps the brightest ~40. It matches them to the
   reference frame with triangle invariants (which don't change with rotation) and voting, then refines
   with `PointGrid` + `Similarity.Fit` and outlier rejection. A frame is rejected if it has fewer than
@@ -72,7 +85,14 @@ New code in the same folder:
   - Pull the private nested `DriverThread` out of `AscomMount` into a shared internal
     `Mount/AscomDriverThread.cs` that both classes use. `Translate` (the exception mapping) moves
     with it.
-  - Convert `ImageArray` (int[x, y]) to row-major ushort.
+  - Read `SensorType` (with `BayerOffsetX/Y`) and `MaxADU` at connect time and map them to
+    `PixelLayout` + `BayerPattern`: `Monochrome` → `Mono`; `RGGB` → `Mosaic`; `Color` → `Rgb`.
+    Refuse the other types (CMYG and the like) with a clear message.
+  - Convert `ImageArray` to row-major ushort: int[x, y] for `Mono`/`Mosaic`, int[x, y, 3] for `Rgb`.
+    A `Mosaic` camera with `Color` set as its type would show up as a 2-D array, so check the
+    array's rank rather than trust `SensorType` alone.
+  - Read `ExposureMin`/`ExposureMax` and clamp the exposure setting to them. The page shows the
+    limit, because some UVC-bridge drivers stop well short of what they advertise.
   - For Alpaca, use the library's ImageBytes transfer if it offers it. Check this when implementing,
     because 8 MP as JSON is far too slow.
 - `SimulatedCamera`: renders frames for wherever the session says the scope points.
@@ -88,7 +108,8 @@ New code in the same folder:
   - Defaults to an IMX585-like sensor (3840×2160, 2.9 µm). A `TimeScale` setting lets tests run fast.
   - With no mount connected, it points at the selected object, or at a default field.
 - `Simulation/AlpacaCameraSimulator`: a tiny loopback Alpaca camera (64×48, JSON ImageArray). It is
-  used only to test `AscomCamera`'s protocol path, in the same style as `AlpacaSimulator`.
+  used only to test `AscomCamera`'s protocol path, in the same style as `AlpacaSimulator`. It has a
+  RGGB mode and an 8-bit `Color` mode (int[x, y, 3], MaxADU 255, short `ExposureMax`).
 - `Optics/SensorField.cs`: field width/height in degrees and ″/px from `CameraInfo`, the bin, and
   focal length × reducer. Uses `EyepieceView.FieldText` to format the field size.
 
@@ -129,6 +150,7 @@ New code in the same folder:
   - `FrameSeq`, frames, rejected, total exposure, star count, FWHM (″)
   - the field text ("0.50° × 0.28°, 0.93″/px") and field size in degrees, for the sky overlay
   - whether a dark exists, the last error, and the current settings
+  - the camera's exposure range, and whether it sends raw or camera-processed colour
 - Add the new keys to `DeskApi.Setters` and the new commands to `DeskApi.Commands`.
 
 ### 5. Page (`src/OpenGoTo.Server/Pages`)
@@ -152,7 +174,9 @@ New code in the same folder:
 ### 6. Docs
 - Add a help article `id="camera"` in `docs/help/index.html` covering: connecting the camera; taking
   darks; the reducer; exposure guidance for alt-az mounts (4–15 s); light pollution (no strong filter
-  for galaxies; use a UV/IR-cut filter); saving FITS for Siril. `HelpTests` checks the links.
+  for galaxies; use a UV/IR-cut filter); saving FITS for Siril; and what to expect from cheap
+  eyepiece cameras that send finished 8-bit colour (they stack, but the result is noisier and darks
+  help less). `HelpTests` checks the links.
 - In `README.md`: a **Camera (live stacking)** bullet under What it does, `Camera/` and `Imaging/` in
   Project layout, and "simulator only" in Status.
 
@@ -181,7 +205,11 @@ New code in the same folder:
 - **Camera:**
   - `SimulatedCamera` is deterministic for a given pointing, and its rotation follows the parallactic
     angle.
-  - `AscomCamera` round trip against `AlpacaCameraSimulator`, including image orientation.
+  - `AscomCamera` round trip against `AlpacaCameraSimulator`, including image orientation, in both
+    the RGGB and the 8-bit `Color` modes. The `Color` frame arrives as `Rgb` with the right plane
+    order, and the exposure setting is clamped to `ExposureMax`.
+  - An 8-bit `Rgb` frame and the 16-bit mosaic of the same synthetic field align and stack to the
+    same shift and rotation.
 - **Session:** with `SimulatorAux` and a fast `SimulatedCamera`, the stack grows, then resets after a
   GoTo.
 - **Server** (`ServerEndpointTests` style): `camera/frame` needs the key, and returns `image/jpeg`
@@ -197,7 +225,10 @@ New code in the same folder:
   4. The sky view should show the camera frame.
   5. Save a FITS and check its header.
 - Check the demo build (`tools/demo/build.py`) still runs and the demo page loads.
-- Real hardware later: the ASI585MC through ZWO's ASCOM driver on Windows.
+- Real hardware later: first a cheap `Color` camera (the FIBONAX Nova8M through its ASCOM driver)
+  on bright targets, to prove the real-camera path. Check it in N.I.N.A. first: that it connects
+  through ASCOM and takes 10–15 s exposures. Then the ASI585MC through ZWO's ASCOM driver on Windows,
+  for image quality.
 
 ## Later (not in this plan)
 Plate solving from the camera to sync the mount; ZWO's native SDK for USB on the Pi; a camera view on
