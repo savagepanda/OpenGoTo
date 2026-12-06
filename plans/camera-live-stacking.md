@@ -40,9 +40,17 @@ New code in the same folder:
   plane with a Bayer pattern), `Mono` (one plane) or `Rgb` (three planes, one after another: colour
   done by the camera).
 - `Debayer.SuperPixel`: each 2×2 cell becomes one RGB pixel. This halves the resolution, which is
-  right at 1280–2032 mm: 2.9 µm pixels become about 0.93″/px with the reducer. Mono sensors bin 2×2.
-  `Rgb` frames skip debayering. They are averaged 2×2 instead when the bin setting asks for it and the
-  camera can't bin itself, so the image scale matches.
+  right at 1280–2032 mm: 2.9 µm pixels become about 0.93″/px with the reducer. `Rgb` frames skip
+  debayering.
+- `SoftBin.Average(image, n)`: n×n mean, for n = 2, 3 or 4, dropping the right/bottom edge pixels
+  that don't fill a block. The bin setting is the size of one output pixel in sensor pixels, and the
+  pipeline reaches it like this:
+  - `Mosaic`: bin 2 = `SuperPixel`; bin 4 = `SuperPixel`, then `SoftBin` 2. Bins 1 and 3 aren't
+    offered, because they would need a real debayer.
+  - `Mono`: the camera's own binning when `MaxBinX` allows it, otherwise `SoftBin`.
+  - `Rgb`: always `SoftBin`, at 1–4. UVC-bridge drivers rarely bin, and when they do it is often a
+    resize. This is what makes small-pixel cameras usable on a C8: 2.0 µm pixels at 2032 mm are
+    0.20″/px, far finer than the seeing, so bin 3–4 gives a cleaner image and less work per frame.
 - All pixel values are scaled by the frame's MaxAdu to 0..1 on entry, so 8-bit and 16-bit cameras
   share one set of thresholds (star finding, rejection, stretch).
 - `DarkLibrary`: master dark = per-pixel median of N frames, keyed by sensor size, layout, exposure,
@@ -67,16 +75,18 @@ New code in the same folder:
 - `JpegEncoder`: baseline JPEG, 4:2:0, standard Huffman tables, adjustable quality. About 250 lines;
   1920×1080 comes out around 300 KB.
 - `FitsWriter`: writes 32-bit float FITS (NAXIS3 = 3 for colour) of the linear stack. Header:
-  EXPTIME, DATE-OBS, OBJECT, RA, DEC, FOCALLEN, XPIXSZ (after binning), STACKCNT. Padded to
+  EXPTIME, DATE-OBS, OBJECT, RA, DEC, FOCALLEN, XPIXSZ (the effective pixel size × bin, so a
+  pixel-size override reaches Siril's plate solver too), STACKCNT. Padded to
   2880-byte blocks. Saved to `<rig>/camera-stacks/` for Siril.
 
 ### 2. Cameras: `src/OpenGoTo.Core/Camera/` (new)
 - `ICamera : IAsyncDisposable`:
-  - `Description`, `Info` (`CameraInfo`: W, H, pixel µm, `BayerPattern`, MaxAdu, gain range/default,
-    max bin)
+  - `Description`, `Info` (`CameraInfo`: W, H, pixel µm (null if the driver doesn't say),
+    `PixelLayout`, `BayerPattern`, MaxAdu, gain range/default, max hardware bin, exposure range)
   - `ConnectAsync`
-  - `ExposeAsync(seconds, gain, bin, ct) → RawFrame`. This starts the exposure, waits for the image,
-    reads it, and aborts if cancelled.
+  - `ExposeAsync(seconds, gain, hardwareBin, ct) → RawFrame`. This starts the exposure, waits for the
+    image, reads it, and aborts if cancelled. The session passes a hardware bin only when it is
+    using the camera's own binning (see `SoftBin`); otherwise it passes 1.
   - `ConnectionLost`
 - `AscomCamera`, modelled on `Mount/AscomMount.cs`:
   - `ForDriver(progId)` uses `ASCOM.Com.DriverAccess.Camera`. `ForAlpaca(host, port, device)` uses
@@ -110,15 +120,19 @@ New code in the same folder:
 - `Simulation/AlpacaCameraSimulator`: a tiny loopback Alpaca camera (64×48, JSON ImageArray). It is
   used only to test `AscomCamera`'s protocol path, in the same style as `AlpacaSimulator`. It has a
   RGGB mode and an 8-bit `Color` mode (int[x, y, 3], MaxADU 255, short `ExposureMax`).
-- `Optics/SensorField.cs`: field width/height in degrees and ″/px from `CameraInfo`, the bin, and
-  focal length × reducer. Uses `EyepieceView.FieldText` to format the field size.
+- `Optics/SensorField.cs`: field width/height in degrees and ″/px from `CameraInfo`, the effective
+  pixel size, the bin, and focal length × reducer. Uses `EyepieceView.FieldText` to format the field
+  size. The effective pixel size is `CameraPixelSizeUm` when it is set, otherwise the driver's value.
+  If neither exists, it shows "Set the pixel size" in place of the field, and the sky view draws no
+  camera frame.
 
 ### 3. Session: `src/OpenGoTo.Core/Session/TelescopeSession.Camera.cs` (new partial)
 - Settings, added in `AppSettings.cs`: `CameraConnection` (a new `CameraKind`: None, Simulator,
   AscomDriver, Alpaca; numbered, append-only), the driver ProgID, the Alpaca host/port/device,
-  `CameraExposureSec` (5), `CameraGain`, `CameraBin` (2), `ReducerFactor` (1.0), `RejectOutliers`,
-  `RemoveGradient`, `StretchBrightness`, `StretchBlackClip`, `StretchSaturation` and
-  `ResetStackOnSlew` (true).
+  `CameraExposureSec` (5), `CameraGain`, `CameraBin` (2; clamped on connect to a bin the camera's
+  layout allows), `CameraPixelSizeUm` (0 = use the driver's value; reset to 0 when a different camera
+  is chosen), `ReducerFactor` (1.0), `RejectOutliers`, `RemoveGradient`, `StretchBrightness`,
+  `StretchBlackClip`, `StretchSaturation` and `ResetStackOnSlew` (true).
 - `[RelayCommand]`s: `ConnectCamera`, `DisconnectCamera`, `StartStacking`, `PauseStacking`,
   `ResetStack`, `SaveStack` and `TakeDarks`. `TakeDarks` asks you to cover the telescope through the
   existing `IUserPrompt`.
@@ -151,6 +165,7 @@ New code in the same folder:
   - the field text ("0.50° × 0.28°, 0.93″/px") and field size in degrees, for the sky overlay
   - whether a dark exists, the last error, and the current settings
   - the camera's exposure range, and whether it sends raw or camera-processed colour
+  - the bins this camera allows, the driver's pixel size (or none), and the effective pixel size
 - Add the new keys to `DeskApi.Setters` and the new commands to `DeskApi.Commands`.
 
 ### 5. Page (`src/OpenGoTo.Server/Pages`)
@@ -159,9 +174,11 @@ New code in the same folder:
   - the image, with a full-screen button
   - a status line (frames, total exposure, FWHM, field)
   - Start, Pause, Reset, Save (FITS) and Take darks buttons
-  - exposure, gain and bin controls, plus stretch sliders and a "Remove light-pollution glow"
-    checkbox
-  - connection settings: kind, device list, Connect, reducer
+  - exposure, gain and bin controls (the bin list shows only the bins the camera allows, each with
+    its ″/px, so it's easy to pick one near a third of the seeing), plus stretch sliders and a
+    "Remove light-pollution glow" checkbox
+  - connection settings: kind, device list, Connect, reducer, and a "Pixel size (µm)" box that shows
+    the driver's value as its placeholder, for drivers that report a wrong or missing size
 - A new `camera.js` (embedded automatically) holds the page's code:
   - on a new `S.camera.frameSeq`, fetch `api/desk/camera/frame?k=…&seq=…`
   - add an entry to `showPage`'s per-page loader table, and `helpArticles.camera = "camera"`
@@ -176,7 +193,9 @@ New code in the same folder:
   darks; the reducer; exposure guidance for alt-az mounts (4–15 s); light pollution (no strong filter
   for galaxies; use a UV/IR-cut filter); saving FITS for Siril; and what to expect from cheap
   eyepiece cameras that send finished 8-bit colour (they stack, but the result is noisier and darks
-  help less). `HelpTests` checks the links.
+  help less); choosing a bin (aim for about a third of the seeing, e.g. 0.7–1″/px); and when to
+  set the pixel size by hand (look up the sensor; the driver's value may be a placeholder).
+  `HelpTests` checks the links.
 - In `README.md`: a **Camera (live stacking)** bullet under What it does, `Camera/` and `Imaging/` in
   Project layout, and "simulator only" in Status.
 
@@ -194,6 +213,10 @@ New code in the same folder:
 ## Tests (xUnit, `tests/OpenGoTo.Tests`)
 - **Imaging:**
   - `SuperPixel` on a known mosaic.
+  - `SoftBin.Average` at 2, 3 and 4 on a known image, including odd sizes that leave edge pixels
+    over; and bin 4 on a mosaic equals `SuperPixel` followed by `SoftBin` 2.
+  - `SensorField` uses `CameraPixelSizeUm` over the driver's value, and reports "Set the pixel
+    size" when neither exists. `FitsWriter`'s XPIXSZ follows the override × bin.
   - `FrameAligner` recovers a known rotation (0.7°) and shift (12.3, −5.1 px) to within 0.1 px, on
     frames from a shared synthetic renderer (moved out of `CameraSkyMeterTests.Render`).
   - Stack noise falls roughly as 1/√N.
