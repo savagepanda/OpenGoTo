@@ -368,7 +368,7 @@ python -I tools/build_starfield.py
 
 ### Rebuilding the demo
 
-The demo on the project site (`docs/demo`) is the browser page with `tools/demo/demo.js` standing in for the server: it plays back answers recorded from a real server and runs a simulated telescope itself. After changing the page (`src/OpenGoTo.Server/Pages`), copy it into the demo:
+The demo on the project site (`docs/demo`) is the browser page with `tools/demo/demo.js` standing in for the server: it plays back answers recorded from a real server and runs a simulated telescope itself. After changing the page (`src/OpenGoTo.Server/Pages`), copy it into the demo (CI fails until you do):
 
 ```powershell
 python tools/demo/build.py

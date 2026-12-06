@@ -30,3 +30,19 @@ jobs:
           dotnet-version: 10.0.x
       - run: dotnet build src/OpenGoTo.Server -c Release
       - run: dotnet test tests/OpenGoTo.Tests -c Release
+
+  demo:
+    name: Demo is up to date
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      # docs/demo is a copy of the browser page (src/OpenGoTo.Server/Pages); this fails when the copy is behind.
+      - run: python tools/demo/build.py
+      - run: |
+          if ! git diff --exit-code --stat -- docs/demo; then
+            echo "::error::The demo is out of date with src/OpenGoTo.Server/Pages. Run 'python tools/demo/build.py' and commit docs/demo."
+            exit 1
+          fi
