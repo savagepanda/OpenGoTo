@@ -34,6 +34,7 @@
   <a href="#weather">Weather</a>
   <a href="#satellites">Satellites</a>
   <a href="#aircraft">Aircraft</a>
+  <a href="#camera">Camera (live stacking)</a>
   <h3>Your phone</h3>
   <a href="#phone-remote">Phone remote</a>
   <a href="#phone-align">Aligning with your phone</a>
@@ -263,6 +264,46 @@
     <li>Picking one shows its model, airline and flight, and where it flies from and to, looked up at adsbdb.com (only its address and callsign are sent). Routes go by callsign, which airlines reuse, so one that doesn't fit is marked as possibly out of date.</li>
     <li><b>Follow</b> works as for <a href="#satellites">satellites</a>.</li>
   </ul>
+</article>
+
+<!-- ============================================================================================ -->
+<article id="camera" data-keywords="camera live stacking stack astrophotography photo picture deep sky galaxy nebula dark darks fits siril exposure gain bin binning reducer pixel size ascom alpaca zwo svbony uvc eyepiece camera light pollution gradient stretch">
+  <h2>Camera (live stacking)</h2>
+  <p class="summary">Put a camera on the telescope and watch galaxies and nebulae build up on the screen: OpenGoTo takes short exposures one after another, lines them up and averages them.</p>
+  <p>Open <b>Camera</b> in the header (in the browser). Choose the camera, press <b>Connect camera</b>, then <b>Start</b>. Each frame is lined up on the stars of the first, so the mount's small tracking errors and an alt-az mount's slow turning of the field don't smear the picture. The longer it runs, the smoother and deeper it gets.</p>
+  <h3>Connecting a camera</h3>
+  <ul>
+    <li><b>ASCOM driver</b> (Windows): any astronomy camera with an ASCOM driver installed on the server PC (ZWO, QHY, Svbony, Player One, and cheap eyepiece cameras that come with an ASCOM driver). It needs the free ASCOM Platform from ascom-standards.org.</li>
+    <li><b>ASCOM Alpaca</b>: a camera served on the network, e.g. by ASCOM Remote or a camera with Alpaca built in. Press <b>Find</b>, or enter the address, port (usually 11111) and device number.</li>
+    <li><b>Simulator</b>: a made-up camera that photographs the real sky where the telescope points, for trying it out indoors.</li>
+  </ul>
+  <p>The status line shows what the camera sees, e.g. "0.50° × 0.28°, 0.93″/px". The sky view draws the same frame around where the telescope points (<b>View</b> ▸ <b>Camera frame</b>).</p>
+  <h3>Settings that matter</h3>
+  <ul>
+    <li><b>Exposure</b>: 4-15 seconds on an alt-az mount, whose field slowly turns during each frame; longer on an equatorial mount. Many short frames beat a few long ones that trail.</li>
+    <li><b>Bin</b>: how many sensor pixels make one picture pixel each way. Aim for about a third of the seeing, about 0.7-1″ per pixel on most nights: finer only adds noise and work. Each choice in the list shows its ″/px. Small-pixel cameras on long telescopes (a 2 µm sensor on an 8-inch f/10 is 0.2″/px) want bin 3 or 4.</li>
+    <li><b>Reducer</b>: with a focal reducer, enter its factor (0.63 for the usual SCT reducer) so the field and ″/px come out right. It also gives a wider, brighter field: well worth having for deep sky.</li>
+    <li><b>Pixel size</b>: leave it blank unless the driver gives a wrong size or none. Look up the sensor (e.g. 2.9 µm for an IMX585, 2.0 µm for an IMX678) and enter it.</li>
+  </ul>
+  <h3>Darks</h3>
+  <p>Camera sensors have hot pixels and a faint glow of their own. Press <b>Take darks</b>, cover the front of the telescope, and press Yes: ten frames are taken and kept for that exposure, gain and bin, and taken off every frame from then on. Without darks, single hot pixels are smoothed out instead. Take them again if the night gets much warmer or colder.</p>
+  <h3>When the telescope moves</h3>
+  <ul>
+    <li>Frames taken while the telescope moves are left out. After a GoTo a new stack begins (turn off <b>Start a new stack after a GoTo</b> to keep going).</li>
+    <li>If three frames in a row don't line up (say the telescope was moved from the hand controller), a new stack begins on its own.</li>
+    <li>A frame with too few stars to line up says so: try a longer exposure, more gain, or check the focus.</li>
+  </ul>
+  <h3>The picture</h3>
+  <ul>
+    <li><b>Remove light-pollution glow</b> takes off the smooth glow of town lights and evens out its colour.</li>
+    <li><b>Brightness</b>, <b>Black point</b> and <b>Colour</b> change how the stack is shown, at once, without new frames.</li>
+    <li><b>Leave satellites, planes and cosmic rays out</b>: from the fifth frame on, a pixel far from its average so far is left out of that frame.</li>
+    <li>Under a light-polluted sky, a UV/IR-cut filter helps colour cameras; strong "light pollution" filters dim galaxies as much as the sky.</li>
+  </ul>
+  <h3>Saving</h3>
+  <p><b>Save FITS</b> keeps the stack on the server (in the telescope's folder, under camera-stacks); <b>Download</b> saves it from the browser. FITS keeps the full, unstretched data for Siril, PixInsight and the like, with the exposure, focal length and pixel size in its header for plate solving.</p>
+  <h3>Cheap eyepiece cameras</h3>
+  <p>USB "telescope cameras" that send finished 8-bit colour pictures (the status says "colour made by the camera") stack too, but the result is noisier than from a raw astronomy camera, and darks help less, because the camera's own processing changes from frame to frame. Their ASCOM drivers often stop well short of the exposure they advertise: the Exposure note shows the camera's real limit.</p>
 </article>
 
 <!-- ============================================================================================ -->

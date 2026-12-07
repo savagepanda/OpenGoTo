@@ -139,6 +139,7 @@ function render() {
   }
 
   renderMovers();
+  if (typeof cameraPage !== "undefined") cameraPage.render();
   renderAlignment();
   renderConnection();
   if (openPage === "settings") renderSettings(false);
@@ -366,7 +367,7 @@ async function pickObject(id) {
 }
 
 // View options
-const defaults = { constellations: true, labels: true, deepSky: true, altAzGrid: true, eqGrid: false, weather: true, skyline: true, map: true, satellites: true, aircraft: true, follow: false };
+const defaults = { constellations: true, labels: true, deepSky: true, altAzGrid: true, eqGrid: false, weather: true, skyline: true, map: true, satellites: true, aircraft: true, cameraFrame: true, follow: false };
 const opts = Object.assign({}, defaults, JSON.parse(localStorage.getItem("cmSkyOptions") || "{}"));
 function applyOptions() {
   localStorage.setItem("cmSkyOptions", JSON.stringify(opts));
@@ -456,7 +457,7 @@ $("selAlign").onclick = () => command("sync");
 // --- pages (drawer) ------------------------------------------------------------------------------
 
 let openPage = null;
-const pageTitles = { tonight: "Tonight", alignment: "Alignment", satellites: "Satellites", aircraft: "Aircraft", weather: "Weather", settings: "Settings", log: "Log" };
+const pageTitles = { tonight: "Tonight", alignment: "Alignment", satellites: "Satellites", aircraft: "Aircraft", camera: "Camera", weather: "Weather", settings: "Settings", log: "Log" };
 function showPage(name) {
   closeFlyouts();
   if (openPage === name || !name) { $("drawer").hidden = true; openPage = null; }
@@ -466,6 +467,7 @@ function showPage(name) {
     setText("drawerTitle", pageTitles[name]);
     document.querySelectorAll(".page").forEach(p => p.classList.toggle("active", p.dataset.page === name));
     ({ tonight: () => loadTonight(false), alignment: loadAlignment, satellites: loadSatellites, aircraft: loadAircraft,
+       camera: () => typeof cameraPage !== "undefined" && cameraPage.load(),
        weather: () => loadWeather(false), settings: () => renderSettings(true), log: loadLog })[name]();
   }
   document.querySelectorAll("#bar .page-btn").forEach(b => b.classList.toggle("on", b.dataset.page === openPage));
@@ -476,7 +478,7 @@ document.querySelectorAll(".page-btn").forEach(b => b.onclick = () => showPage(b
 // Help: the article for the open page (or for getting started), in a new tab, red at night. The server
 // serves the help itself, so it works in the field without internet.
 const helpArticles = { tonight: "tonight", alignment: "aligning", satellites: "satellites", aircraft: "aircraft",
-  weather: "weather", settings: "settings", log: "troubleshooting" };
+  camera: "camera", weather: "weather", settings: "settings", log: "troubleshooting" };
 function openHelp() {
   closeFlyouts();
   const night = document.documentElement.classList.contains("night") ? "?night=1" : "?night=0";

@@ -570,6 +570,12 @@ class SkyView {
     return { alt: Math.max(-90, Math.min(90, tel.alt + tel.altRate * ahead)), az: norm360(tel.az + tel.azRate * ahead) };
   }
   setOptions(o) { this.opts = { ...o }; this.invalidate(); }
+  /** What the camera sees ({ widthDeg, heightDeg }), drawn around where the telescope points; null for none. */
+  setCameraFrame(f) {
+    const same = f && this.cameraFrame && f.widthDeg === this.cameraFrame.widthDeg && f.heightDeg === this.cameraFrame.heightDeg;
+    if (same || (!f && !this.cameraFrame)) return;
+    this.cameraFrame = f; this.invalidate();
+  }
   setTimeOffset(h) { this.timeOffset = h; this.rebuildGuide(); this.invalidate(); }
   setHorizon(alts) { this.horizon = alts && alts.some(a => a != null) ? alts : null; this.invalidate(); }
   setWeather(w) {
@@ -878,7 +884,25 @@ class SkyView {
         ctx.stroke();
         this.scopeScreen = [p[0] + r, p[1] - r];
       }
+      if (this.cameraFrame && this.opts.cameraFrame !== false) this.drawCameraFrame(ctx);
     }
+  }
+
+  /**
+   * The camera's field around where the telescope points. A camera on an alt-az tube keeps its edges level
+   * with the horizon, so the corners are offsets in altitude and azimuth (azimuth widened by 1/cos(alt)).
+   */
+  drawCameraFrame(ctx) {
+    const { widthDeg, heightDeg } = this.cameraFrame, alt0 = this.shownAlt, az0 = this.shownAz;
+    const at = (u, v) => {
+      const alt = Math.max(-89.9, Math.min(89.9, alt0 + v * heightDeg / 2));
+      return sceneAltAz(alt, az0 + u * widthDeg / 2 / Math.max(0.05, Math.cos(alt * Math.PI / 180)));
+    };
+    const edge = (u0, v0, u1, v1) => Array.from({ length: 9 }, (_, i) => at(u0 + (u1 - u0) * i / 8, v0 + (v1 - v0) * i / 8));
+    ctx.save();
+    ctx.strokeStyle = C.scope; ctx.lineWidth = 1.5; ctx.setLineDash([6, 4]);
+    this.curve(ctx, [...edge(-1, -1, 1, -1), ...edge(1, -1, 1, 1), ...edge(1, 1, -1, 1), ...edge(-1, 1, -1, -1)]);
+    ctx.restore();
   }
 
   /** Where the other telescopes point: a smaller ring in each one's colour (dashed if it isn't aligned, so it may be off). */

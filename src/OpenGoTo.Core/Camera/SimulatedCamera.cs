@@ -178,7 +178,10 @@ public sealed class SimulatedCamera : ICamera
                     int hash = StableHash(o.Id);
                     double axis = o.Kind == ObjectKind.Galaxy ? 0.35 + 0.6 * ((hash & 0xFF) / 255.0) : 0.8;
                     double pa = ((hash >> 8) & 0xFF) / 255.0 * Math.PI;
-                    Glow(e, w, h, planes, x, y, flux, Math.Max(radiusPx, 1.5), axis, pa, col);
+                    // A galaxy's light gathers in its core (the bulge); without one, a big galaxy is a faint smudge.
+                    double core = o.Kind == ObjectKind.Galaxy ? 0.3 : 0;
+                    Glow(e, w, h, planes, x, y, flux * (1 - core), Math.Max(radiusPx, 1.5), axis, pa, col);
+                    if (core > 0) Glow(e, w, h, planes, x, y, flux * core, Math.Max(radiusPx / 6, 1.5), axis, pa, col);
                 }
         }
 

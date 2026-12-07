@@ -85,6 +85,7 @@ public static class DeskApi
         });
         SkyData.Map(desk);
         MoversApi.Map(desk);
+        CameraApi.Map(desk);
         StarParty.Map(desk, rigs);
     }
 
@@ -147,6 +148,7 @@ public static class DeskApi
             s.HorizonSeq,
             new DeskMovers(s.SatellitesEnabled, s.SatelliteStatus, s.SatellitePassesSeq, s.AircraftEnabled, s.AircraftStatus,
                 s.AircraftSource.ToString(), s.AircraftReceiverUrl, s.AircraftRadiusKm, s.FollowMaxRate, s.AircraftLookupsEnabled),
+            CameraApi.Build(s),
             s.LastMessage,
             s.LogSeq,
             rig.Prompt.Pending);
@@ -214,6 +216,13 @@ public static class DeskApi
         ["clearHorizon"] = (s, _) => s.ClearHorizonCommand,
         ["saveSettings"] = (s, _) => s.SaveSettingsCommand,
         ["useAtlasSky"] = (s, _) => s.UseAtlasSkyCommand,
+        ["connectCamera"] = (s, _) => s.ConnectCameraCommand,
+        ["disconnectCamera"] = (s, _) => s.DisconnectCameraCommand,
+        ["startStacking"] = (s, _) => s.StartStackingCommand,
+        ["pauseStacking"] = (s, _) => s.PauseStackingCommand,
+        ["resetStack"] = (s, _) => s.ResetStackCommand,
+        ["saveStack"] = (s, _) => s.SaveStackCommand,
+        ["takeDarks"] = (s, _) => s.TakeDarksCommand,
     };
 
     private static readonly HashSet<string> NudgeDirections = ["Up", "Down", "Left", "Right"];
@@ -334,6 +343,25 @@ public static class DeskApi
             s.Settings.Name = Text(v, 60).Trim();
             s.Settings.Save();
         },
+        ["cameraKind"] = (s, v) =>
+        {
+            if (Enum.TryParse<CameraKind>(v.GetString(), out var kind) && Enum.IsDefined(kind)) s.CameraConnection = kind;
+        },
+        ["cameraAscomDriver"] = (s, v) => s.CameraAscomDriver = Text(v, 200),
+        ["cameraHost"] = (s, v) => s.CameraHost = Text(v, 200),
+        ["cameraPort"] = (s, v) => s.CameraPort = v.GetInt32(),
+        ["cameraDevice"] = (s, v) => s.CameraDevice = v.GetInt32(),
+        ["cameraExposureSec"] = (s, v) => s.CameraExposureSec = Finite(v),
+        ["cameraGain"] = (s, v) => s.CameraGain = v.GetInt32(),
+        ["cameraBin"] = (s, v) => s.CameraBin = v.GetInt32(),
+        ["cameraPixelSizeUm"] = (s, v) => s.CameraPixelSizeUm = Finite(v),
+        ["reducerFactor"] = (s, v) => s.ReducerFactor = Finite(v),
+        ["cameraRejectOutliers"] = (s, v) => s.CameraRejectOutliers = v.GetBoolean(),
+        ["cameraRemoveGradient"] = (s, v) => s.CameraRemoveGradient = v.GetBoolean(),
+        ["stretchBrightness"] = (s, v) => s.StretchBrightness = Finite(v),
+        ["stretchBlackClip"] = (s, v) => s.StretchBlackClip = Finite(v),
+        ["stretchSaturation"] = (s, v) => s.StretchSaturation = Finite(v),
+        ["resetStackOnSlew"] = (s, v) => s.ResetStackOnSlew = v.GetBoolean(),
     };
 
     private static string Text(JsonElement v, int max)

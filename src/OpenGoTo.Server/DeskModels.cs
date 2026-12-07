@@ -19,6 +19,7 @@ public sealed record DeskState(
     bool HasHorizon,
     int HorizonSeq,
     DeskMovers Movers,
+    DeskCamera Camera,
     string LastMessage,
     int LogSeq,
     IReadOnlyList<PhonePrompt> Prompts);
@@ -67,3 +68,21 @@ public sealed record DeskWeatherLine(bool Enabled, bool Fetching, string Summary
 public sealed record DeskMovers(
     bool SatellitesEnabled, string SatelliteStatus, int SatellitePassesSeq, bool AircraftEnabled, string AircraftStatus,
     string AircraftSource, string AircraftReceiverUrl, double AircraftRadiusKm, double FollowMaxRate, bool AircraftLookupsEnabled);
+
+/// <summary>The camera and its live stack (the picture itself comes from camera/frame).</summary>
+public sealed record DeskCamera(
+    bool Connected, string Kind, string Description, string State, string Error, bool Stacking, bool TakingDarks,
+    int FrameSeq, bool HasPicture, int Frames, int Rejected, double TotalExposureSec, int Stars, double? FwhmArcsec, string Problem,
+    // What the camera sees (null without a pixel size): for the status line and the sky view's frame.
+    string? FieldText, double? FieldWidthDeg, double? FieldHeightDeg, bool HasDark,
+    DeskCameraSettings Settings,
+    // The camera's limits, once connected.
+    string? Layout, bool CameraMadeColour, double? ExposureMinSec, double? ExposureMaxSec, int? GainMin, int? GainMax, int? GainDefault,
+    IReadOnlyList<DeskCameraBin> Bins, double? DriverPixelUm, double? EffectivePixelUm, bool AscomAvailable);
+
+public sealed record DeskCameraSettings(
+    string AscomDriver, string Host, int Port, int Device, double ExposureSec, int Gain, int Bin, double PixelSizeUm, double Reducer,
+    bool RejectOutliers, bool RemoveGradient, double StretchBrightness, double StretchBlackClip, double StretchSaturation, bool ResetOnSlew);
+
+/// <summary>A bin the camera allows, and the sky each picture pixel then covers (null without a pixel size).</summary>
+public sealed record DeskCameraBin(int Bin, double? ArcsecPerPx);

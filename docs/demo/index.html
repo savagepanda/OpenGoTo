@@ -28,6 +28,7 @@
     <button class="page-btn" data-page="alignment" title="Align the telescope on stars and fine-tune the pointing">Alignment</button>
     <button class="page-btn" data-page="satellites" title="Passes of the ISS and other bright satellites, and following them">Satellites</button>
     <button class="page-btn" data-page="aircraft" title="Aircraft around you, and which the telescope can follow">Aircraft</button>
+    <button class="page-btn" data-page="camera" title="A camera on the telescope: live stacking of galaxies and nebulae">Camera</button>
     <button id="viewBtn" title="What the Sky view shows">View <span class="caret">▾</span></button>
   </div>
   <div class="spacer"></div>
@@ -192,6 +193,64 @@
         </div>
       </div>
 
+      <div class="page" data-page="camera">
+        <div id="camOff" hidden>
+          <p>Live stacking needs the OpenGoTo server, with a camera connected to it.</p>
+        </div>
+        <div id="camOn">
+          <div id="camView" class="cam-view">
+            <img id="camImg" alt="The live stack">
+            <p id="camEmpty" class="muted small">No picture yet. Connect the camera and press Start.</p>
+            <button id="camFull" class="cam-full" title="Full screen">⛶</button>
+          </div>
+          <p id="camStatus" class="small mono"></p>
+          <p id="camProblem" class="small warn" hidden></p>
+          <div class="row">
+            <button id="camStart" class="primary" title="Take frames one after another and stack them">Start</button>
+            <button id="camPause" title="Stop taking frames; the stack is kept">Pause</button>
+            <button id="camReset" title="Throw the stack away and start a new one">Reset</button>
+            <button id="camSave" title="Save the stack as FITS on the server, for Siril and the like">Save FITS</button>
+            <a id="camDownload" class="button" download title="Download the stack as FITS">Download</a>
+            <button id="camDarks" title="Cover the telescope and take dark frames for these settings">Take darks</button>
+          </div>
+          <h3>Exposure</h3>
+          <div class="form">
+            <label for="camExposure">Exposure</label><input id="camExposure" type="number" min="0.001" step="0.5"><span id="camExposureNote" class="muted small">seconds per frame; 4-15 s on an alt-az mount</span>
+            <label for="camGain">Gain</label><input id="camGain" type="number" step="1"><span id="camGainNote" class="muted small">blank for the camera's own</span>
+            <label for="camBin">Bin</label><select id="camBin"></select><span class="muted small">pick one near a third of the seeing, e.g. 0.7-1″/px</span>
+          </div>
+          <label class="check"><input id="camReject" type="checkbox"> Leave satellites, planes and cosmic rays out</label>
+          <label class="check"><input id="camResetOnSlew" type="checkbox"> Start a new stack after a GoTo</label>
+          <h3>Picture</h3>
+          <label class="check"><input id="camGradient" type="checkbox"> Remove light-pollution glow</label>
+          <div class="form">
+            <label for="camBright">Brightness</label><input id="camBright" type="range" min="0.02" max="0.6" step="0.01"><span></span>
+            <label for="camBlack">Black point</label><input id="camBlack" type="range" min="0" max="10" step="0.1"><span class="muted small">higher hides more of the faint background</span>
+            <label for="camSat">Colour</label><input id="camSat" type="range" min="0" max="3" step="0.05"><span></span>
+          </div>
+          <h3>Camera</h3>
+          <div class="form">
+            <label for="camKind">Camera</label>
+            <select id="camKind">
+              <option value="None">None</option>
+              <option value="Simulator">Simulator</option>
+              <option value="AscomDriver">ASCOM driver (Windows)</option>
+              <option value="Alpaca">ASCOM Alpaca (network)</option>
+            </select><span id="camDesc" class="muted small"></span>
+            <label for="camDriver" class="cam-ascom">Driver</label><select id="camDriver" class="cam-ascom"></select><span class="muted small cam-ascom" id="camAscomNote"></span>
+            <label for="camFound" class="cam-alpaca">Found</label><select id="camFound" class="cam-alpaca"></select><span class="cam-alpaca"><button id="camFind">Find</button></span>
+            <label for="camHost" class="cam-alpaca">Address</label><input id="camHost" type="text" class="cam-alpaca"><span class="muted small cam-alpaca">host or IP</span>
+            <label for="camPort" class="cam-alpaca">Port</label><input id="camPort" type="number" min="1" max="65535" class="cam-alpaca"><span class="muted small cam-alpaca">usually 11111</span>
+            <label for="camDevice" class="cam-alpaca">Device</label><input id="camDevice" type="number" min="0" max="99" class="cam-alpaca"><span class="muted small cam-alpaca">0 unless the server has several cameras</span>
+            <label for="camReducer">Reducer</label><input id="camReducer" type="number" min="0.2" max="3" step="0.01"><span class="muted small">0.63 for the usual SCT reducer, 1 for none</span>
+            <label for="camPixel">Pixel size</label><input id="camPixel" type="number" min="0" max="30" step="0.01"><span id="camPixelNote" class="muted small">µm; only if the driver's is wrong or missing</span>
+          </div>
+          <div class="row"><button id="camConnect" class="primary">Connect camera</button><button id="camDisconnect">Disconnect</button></div>
+          <p id="camLayout" class="muted small"></p>
+          <p id="camError" class="small err" hidden></p>
+        </div>
+      </div>
+
       <div class="page" data-page="weather">
         <p id="wxOutlook"></p>
         <p id="wxStatus" class="muted small"></p>
@@ -318,6 +377,7 @@
   <label class="check"><input type="checkbox" data-opt="map"> Map</label>
   <label class="check"><input type="checkbox" data-opt="satellites" title="Satellites above the horizon now, with where they go next"> Satellites</label>
   <label class="check"><input type="checkbox" data-opt="aircraft" title="Aircraft around you now (turn them on in the Aircraft page)"> Aircraft</label>
+  <label class="check"><input type="checkbox" data-opt="cameraFrame" title="What the camera sees, around where the telescope points (with a camera connected)"> Camera frame</label>
   <hr>
   <label class="check"><input type="checkbox" data-opt="follow"> Follow the telescope</label>
   <div class="row"><button id="resetZoom">Reset zoom</button></div>
@@ -347,6 +407,7 @@
 <script src="assets/map.js"></script>
 <script src="assets/sky.js"></script>
 <script src="assets/desk.js"></script>
+<script src="assets/camera.js"></script>
 <div id="demoBanner">
   <span><b>Demo</b>: the sky over Mitzpe Ramon, Israel on 3 December 2026, 19:05 (local time), recorded from a real server, with a simulated telescope: press <b>Connect</b>.<span class="phone"> This is the page for a computer; on a phone, OpenGoTo has its own.</span></span>
   <a href="../#download">Get OpenGoTo</a>
