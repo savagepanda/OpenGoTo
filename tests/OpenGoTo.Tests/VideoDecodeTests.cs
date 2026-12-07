@@ -4,6 +4,7 @@ using OpenGoTo.Core.Imaging;
 
 namespace OpenGoTo.Tests;
 
+[Collection(VideoCollection.Name)]
 public class VideoDecodeTests
 {
     /// <summary>A test picture: smooth colour gradients, a bright disc and some fine stripes.</summary>

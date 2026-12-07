@@ -142,14 +142,46 @@ public sealed class ServerEndpointTests : IAsyncLifetime
         Assert.Equal("M 31", selected.GetProperty("id").GetString());
         Assert.Contains("Andromeda", selected.GetProperty("title").GetString());
     }
+}
 
-    // --- planetary video ------------------------------------------------------------------------------
+/// <summary>The planetary video routes: the live MJPEG stream and the stacked picture.</summary>
+[Collection(VideoCollection.Name)]
+public sealed class ServerVideoTests : IAsyncLifetime
+{
+    private readonly ServerHost _server = new();
+    private HttpClient _http = null!;
+
+    public async Task InitializeAsync()
+    {
+        await _server.StartAsync();
+        _http = _server.Client();
+    }
+
+    public async Task DisposeAsync()
+    {
+        _http.Dispose();
+        await _server.DisposeAsync();
+    }
+
+    private async Task<JsonElement> GetJsonAsync(string path)
+    {
+        using var r = await _http.GetAsync(path);
+        Assert.Equal(HttpStatusCode.OK, r.StatusCode);
+        return await r.Content.ReadFromJsonAsync<JsonElement>();
+    }
+
+    private async Task<bool> PostOkAsync(string path, object body)
+    {
+        using var r = await _http.PostAsJsonAsync(path, body);
+        Assert.Equal(HttpStatusCode.OK, r.StatusCode);
+        return (await r.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("ok").GetBoolean();
+    }
 
     [Fact]
     public async Task Planet_video_streams_as_mjpeg_and_gives_a_stacked_picture()
     {
-        Assert.True(Result(await PostAsync("api/desk/set", new { cameraMode = "Planets", videoDevice = "simulator", videoMode = "640x480-Yuy2-30", planetClipSec = 5 })).Ok);
-        Assert.True(Result(await PostAsync("api/desk/command", new { name = "startVideo" })).Ok);
+        Assert.True(await PostOkAsync("api/desk/set", new { cameraMode = "Planets", videoDevice = "simulator", videoMode = "640x480-Yuy2-30", planetClipSec = 5 }));
+        Assert.True(await PostOkAsync("api/desk/command", new { name = "startVideo" }));
         var video = (await GetJsonAsync("api/desk/state")).GetProperty("camera").GetProperty("video");
         Assert.True(video.GetProperty("connected").GetBoolean(), video.GetProperty("error").GetString());
         Assert.NotEmpty(video.GetProperty("modes").EnumerateArray());
@@ -188,7 +220,7 @@ public sealed class ServerEndpointTests : IAsyncLifetime
             Assert.True(DateTime.UtcNow < until, "the planet wasn't found");
             await Task.Delay(200);
         }
-        Assert.True(Result(await PostAsync("api/desk/command", new { name = "recordPlanet" })).Ok);
+        Assert.True(await PostOkAsync("api/desk/command", new { name = "recordPlanet" }));
         until = DateTime.UtcNow.AddSeconds(60);
         while (!(await GetJsonAsync("api/desk/state")).GetProperty("camera").GetProperty("video").GetProperty("hasPlanet").GetBoolean())
         {
@@ -202,6 +234,6 @@ public sealed class ServerEndpointTests : IAsyncLifetime
         }
         using (var r = await _http.GetAsync("api/desk/camera/planet.png"))
             Assert.Equal("image/png", r.Content.Headers.ContentType?.MediaType);
-        Assert.True(Result(await PostAsync("api/desk/command", new { name = "stopVideo" })).Ok);
+        Assert.True(await PostOkAsync("api/desk/command", new { name = "stopVideo" }));
     }
 }
