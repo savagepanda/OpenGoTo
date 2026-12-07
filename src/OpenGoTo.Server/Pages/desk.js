@@ -482,7 +482,8 @@ const helpArticles = { tonight: "tonight", alignment: "aligning", satellites: "s
 function openHelp() {
   closeFlyouts();
   const night = document.documentElement.classList.contains("night") ? "?night=1" : "?night=0";
-  window.open(`/help/${night}#${helpArticles[openPage] || "getting-started"}`, "opengoto-help");
+  const planets = openPage === "camera" && S && S.camera && S.camera.mode === "Planets";
+  window.open(`/help/${night}#${planets ? "planets" : helpArticles[openPage] || "getting-started"}`, "opengoto-help");
 }
 $("helpBtn").onclick = openHelp;
 $("helpMenu").onclick = openHelp;

@@ -35,6 +35,7 @@
   <a href="#satellites">Satellites</a>
   <a href="#aircraft">Aircraft</a>
   <a href="#camera">Camera (live stacking)</a>
+  <a href="#planets">Planets (video)</a>
   <h3>Your phone</h3>
   <a href="#phone-remote">Phone remote</a>
   <a href="#phone-align">Aligning with your phone</a>
@@ -303,7 +304,42 @@
   <h3>Saving</h3>
   <p><b>Save FITS</b> keeps the stack on the server (in the telescope's folder, under camera-stacks); <b>Download</b> saves it from the browser. FITS keeps the full, unstretched data for Siril, PixInsight and the like, with the exposure, focal length and pixel size in its header for plate solving.</p>
   <h3>Cheap eyepiece cameras</h3>
-  <p>USB "telescope cameras" that send finished 8-bit colour pictures (the status says "colour made by the camera") stack too, but the result is noisier than from a raw astronomy camera, and darks help less, because the camera's own processing changes from frame to frame. Their ASCOM drivers often stop well short of the exposure they advertise: the Exposure note shows the camera's real limit.</p>
+  <p>USB "telescope cameras" that send finished 8-bit colour pictures (the status says "colour made by the camera") stack too, but the result is noisier than from a raw astronomy camera, and darks help less, because the camera's own processing changes from frame to frame. Their ASCOM drivers often stop well short of the exposure they advertise: the Exposure note shows the camera's real limit. For planets, use the same camera as a video camera: see <a href="#planets">Planets</a>.</p>
+</article>
+
+<article id="planets" data-keywords="planets planet planetary video lucky imaging jupiter saturn mars webcam uvc usb camera record stack sharpen wavelet registax autostakkert ser png dispersion fps gain exposure">
+  <h2>Planets (video)</h2>
+  <p class="summary">Photograph Jupiter, Saturn and Mars in detail: record a minute of video, and OpenGoTo keeps the sharpest frames, lines them up and stacks them.</p>
+  <p>The air blurs a planet differently from moment to moment, so in most frames of a video the planet is soft, but in a few it is sharp. This is <b>lucky imaging</b>: grade every frame, keep the sharpest few percent, and average them so the noise goes too.</p>
+  <p>Open <b>Camera</b> in the header and choose <b>Planets</b>. Choose the video camera, press <b>Start video</b>, centre the planet, then press <b>Record</b>.</p>
+  <h3>The camera</h3>
+  <ul>
+    <li>Any USB video camera that works as a webcam (UVC), such as the cheap eyepiece cameras, works directly: OpenGoTo reads its video itself, on Windows and on Linux (a Raspberry Pi too). macOS isn't supported yet.</li>
+    <li>One program at a time can use the camera: close other camera apps, and its ASCOM driver, first. Deep sky and Planets don't use a camera at the same time.</li>
+    <li><b>Mode</b>: the camera's picture sizes, formats and frame rates. The largest size it sends at 30 fps or more is usually best. Some cameras shrink the whole sensor to make a smaller size instead of cutting the middle out, which loses detail: if the page says "This mode shrinks the picture", choose a larger size. That check needs the <b>Pixel size</b> (look up the sensor) and a planet selected in the sky.</li>
+    <li>On Linux the user running OpenGoTo must be in the <code>video</code> group (<code>sudo usermod -aG video &lt;user&gt;</code>, then log in again or restart the service).</li>
+    <li>Windows doesn't let a Windows service use a camera: for planets, run OpenGoTo as an app (or the server from a terminal), and allow desktop apps to use the camera (Settings ▸ Privacy &amp; security ▸ Camera).</li>
+    <li>The <b>Simulated planet camera</b> shows the planet selected in the sky (Jupiter otherwise), blurred by made-up seeing, for trying it out indoors.</li>
+  </ul>
+  <h3>Before you record</h3>
+  <ul>
+    <li>No focal reducer: planets want all the focal length. An 8-inch f/10 with a 2 µm-pixel camera gives about 0.2″ per pixel, about right.</li>
+    <li>Let the telescope cool outside for 30-60 minutes, and check the collimation on a star. Image the planet when it is highest.</li>
+    <li>Focus with <b>Zoom</b> on: it shows the planet at the camera's full resolution.</li>
+    <li><b>Exposure</b>: 5-15 ms, short enough to freeze the blur. Then raise the <b>Gain</b> until <b>Peak</b> reads 60-80%. A brighter picture with more gain is noisier per frame, but stacking takes the noise out; a blurred frame can't be fixed.</li>
+    <li>The status line shows the frame rate the camera reaches. If it is well under the mode's, the exposure is longer than a frame lasts, or the USB link or the computer can't keep up: try a smaller mode.</li>
+  </ul>
+  <h3>Recording</h3>
+  <ul>
+    <li><b>Length</b>: Jupiter turns fast enough to smear detail after about 60-90 s on an 8-inch telescope; Saturn and Mars can go to 3 minutes.</li>
+    <li><b>Keep</b>: the share of the frames that are stacked, the sharpest. 10-25% in fair seeing; 5% in good seeing, when there are plenty of frames.</li>
+    <li>The box round the planet follows it across the picture, so slow drift doesn't matter, but frames where it touches the edge are left out. Frames taken while the arrow buttons move the telescope are left out too, and a GoTo stops the recording.</li>
+    <li><b>Line up the colours</b>: low in the sky the air spreads a planet's colours like a weak prism, leaving a blue edge on one side and a red one on the other. This puts them back together.</li>
+    <li><b>Also save the recording as SER</b> keeps the box round the planet from every frame, for AutoStakkert, PIPP or Siril. The page shows how big the file will be: a minute can be gigabytes.</li>
+  </ul>
+  <h3>The result</h3>
+  <p>When the recording ends, the stack appears under <b>Result</b>. <b>Sharpen</b> brings out detail the way RegiStax's wavelets do; <b>Fine detail</b>, <b>Medium</b> and <b>Coarse</b> say how much of it goes to the finest detail (and the noise), to belts and spots, and to the broad shading. The sliders redraw the picture at once, without recording again. Turn Fine detail down if the picture looks grainy.</p>
+  <p><b>Save PNG</b> keeps the picture on the server (in the telescope's folder, under planets) as a 16-bit PNG, with the SER clip beside it; <b>Download</b> saves it from the browser.</p>
 </article>
 
 <!-- ============================================================================================ -->
