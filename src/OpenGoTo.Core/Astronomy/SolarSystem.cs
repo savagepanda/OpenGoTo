@@ -38,6 +38,38 @@ public static class SolarSystem
         _ => throw new ArgumentOutOfRangeException(nameof(body)),
     };
 
+    /// <summary>The body's equatorial diameter (km): the globe alone, without Saturn's rings.</summary>
+    public static double EquatorialDiameterKm(SolarSystemBody body) => body switch
+    {
+        SolarSystemBody.Sun => 1_392_700,
+        SolarSystemBody.Moon => 3_474.8,
+        SolarSystemBody.Mercury => 4_879,
+        SolarSystemBody.Venus => 12_104,
+        SolarSystemBody.Mars => 6_792,
+        SolarSystemBody.Jupiter => 142_984,
+        SolarSystemBody.Saturn => 120_536,
+        SolarSystemBody.Uranus => 51_118,
+        SolarSystemBody.Neptune => 49_528,
+        _ => 0,
+    };
+
+    /// <summary>How much shorter the polar diameter is than the equatorial one (Jupiter and Saturn are visibly squashed).</summary>
+    public static double Flattening(SolarSystemBody body) => body switch
+    {
+        SolarSystemBody.Jupiter => 0.0649,
+        SolarSystemBody.Saturn => 0.098,
+        SolarSystemBody.Uranus => 0.023,
+        SolarSystemBody.Neptune => 0.017,
+        _ => 0,
+    };
+
+    /// <summary>The globe's apparent equatorial diameter (arc seconds) at <paramref name="utc"/>.</summary>
+    public static double ApparentDiameterArcsec(SolarSystemBody body, DateTime utc)
+    {
+        double distanceKm = Compute(body, utc).DistanceAu * 149_597_870.7;
+        return distanceKm > 0 ? 2 * Math.Atan(EquatorialDiameterKm(body) / 2 / distanceKm) * 180 / Math.PI * 3600 : 0;
+    }
+
     /// <summary>Schlyter's day number: days since 2000 Jan 0.0 UT.</summary>
     public static double DayNumber(DateTime utc) => Transforms.JulianDate(utc) - 2451543.5;
 

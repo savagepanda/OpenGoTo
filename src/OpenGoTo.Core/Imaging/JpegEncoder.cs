@@ -93,7 +93,15 @@ internal static class JpegTables
     }
 }
 
-/// <summary>A baseline JPEG encoder: 4:2:0 colour or greyscale, the standard Huffman tables, adjustable quality.</summary>
+/// <summary>How much of the colour's resolution a JPEG keeps: all (4:4:4), half across (4:2:2), or half each way (4:2:0).</summary>
+public enum JpegSampling
+{
+    S444,
+    S422,
+    S420,
+}
+
+/// <summary>A baseline JPEG encoder: colour or greyscale, the standard Huffman tables, adjustable quality.</summary>
 public static class JpegEncoder
 {
     private static readonly (ushort, byte)[] DcLuma = JpegTables.Codes(JpegTables.DcLumaBits, JpegTables.DcLumaVals);
@@ -103,13 +111,19 @@ public static class JpegEncoder
 
     /// <param name="pixels">8-bit pixels, interleaved: RGB when <paramref name="channels"/> is 3, grey when 1.</param>
     /// <param name="subsample">Halve the colour's resolution both ways (4:2:0); otherwise keep it (4:4:4).</param>
-    public static byte[] Encode(byte[] pixels, int w, int h, int channels, int quality = 85, bool subsample = true)
+    public static byte[] Encode(byte[] pixels, int w, int h, int channels, int quality = 85, bool subsample = true) =>
+        Encode(pixels, w, h, channels, quality, subsample ? JpegSampling.S420 : JpegSampling.S444);
+
+    /// <param name="restartInterval">MCUs between restart markers (as many USB cameras write them); 0 for none.</param>
+    public static byte[] Encode(byte[] pixels, int w, int h, int channels, int quality, JpegSampling sampling, int restartInterval = 0)
     {
         if (channels is not (1 or 3)) throw new ArgumentOutOfRangeException(nameof(channels));
         if (pixels.Length < w * h * channels) throw new ArgumentException("Too few pixels.", nameof(pixels));
         var qLuma = JpegTables.Scaled(JpegTables.LumaQuant, quality);
         var qChroma = JpegTables.Scaled(JpegTables.ChromaQuant, quality);
-        int hs = channels == 3 && subsample ? 2 : 1; // luma blocks per MCU, each way
+        // Luma blocks per MCU, across and down.
+        int hs = channels == 3 && sampling != JpegSampling.S444 ? 2 : 1;
+        int vs = channels == 3 && sampling == JpegSampling.S420 ? 2 : 1;
 
         var ms = new MemoryStream(w * h * channels / 8 + 1024);
         void Marker(int m) { ms.WriteByte(0xFF); ms.WriteByte((byte)m); }
@@ -121,7 +135,7 @@ public static class JpegEncoder
         Dqt(0, qLuma);
         if (channels == 3) Dqt(1, qChroma);
         Marker(0xC0); U16(8 + 3 * channels); ms.WriteByte(8); U16(h); U16(w); ms.WriteByte((byte)channels);
-        ms.WriteByte(1); ms.WriteByte((byte)(hs << 4 | hs)); ms.WriteByte(0);
+        ms.WriteByte(1); ms.WriteByte((byte)(hs << 4 | vs)); ms.WriteByte(0);
         if (channels == 3)
         {
             ms.WriteByte(2); ms.WriteByte(0x11); ms.WriteByte(1);
@@ -138,21 +152,29 @@ public static class JpegEncoder
             Dht(0, 1, JpegTables.DcChromaBits, JpegTables.DcChromaVals);
             Dht(1, 1, JpegTables.AcChromaBits, JpegTables.AcChromaVals);
         }
+        if (restartInterval > 0) { Marker(0xDD); U16(4); U16(restartInterval); }
         Marker(0xDA); U16(6 + 2 * channels); ms.WriteByte((byte)channels);
         ms.WriteByte(1); ms.WriteByte(0x00);
         if (channels == 3) { ms.WriteByte(2); ms.WriteByte(0x11); ms.WriteByte(3); ms.WriteByte(0x11); }
         ms.WriteByte(0); ms.WriteByte(63); ms.WriteByte(0);
 
         var bw = new BitWriter(ms);
-        int mcu = 8 * hs, mcusX = (w + mcu - 1) / mcu, mcusY = (h + mcu - 1) / mcu;
+        int mcuW = 8 * hs, mcuH = 8 * vs, mcusX = (w + mcuW - 1) / mcuW, mcusY = (h + mcuH - 1) / mcuH;
         Span<float> block = stackalloc float[64];
         Span<float> tmp = stackalloc float[64];
-        int dcY = 0, dcCb = 0, dcCr = 0;
+        int dcY = 0, dcCb = 0, dcCr = 0, mcuCount = 0, restarts = 0;
         for (int my = 0; my < mcusY; my++)
             for (int mx = 0; mx < mcusX; mx++)
             {
-                int ox = mx * mcu, oy = my * mcu;
-                for (int by = 0; by < hs; by++)
+                if (restartInterval > 0 && mcuCount > 0 && mcuCount % restartInterval == 0)
+                {
+                    bw.Flush();
+                    Marker(0xD0 + (restarts++ & 7));
+                    dcY = dcCb = dcCr = 0;
+                }
+                mcuCount++;
+                int ox = mx * mcuW, oy = my * mcuH;
+                for (int by = 0; by < vs; by++)
                     for (int bx = 0; bx < hs; bx++)
                     {
                         for (int y = 0; y < 8; y++)
@@ -176,16 +198,16 @@ public static class JpegEncoder
                         for (int x = 0; x < 8; x++)
                         {
                             float sum = 0;
-                            for (int sy = 0; sy < hs; sy++)
+                            for (int sy = 0; sy < vs; sy++)
                                 for (int sx = 0; sx < hs; sx++)
                                 {
-                                    int py = Math.Min(oy + y * hs + sy, h - 1), px = Math.Min(ox + x * hs + sx, w - 1);
+                                    int py = Math.Min(oy + y * vs + sy, h - 1), px = Math.Min(ox + x * hs + sx, w - 1);
                                     int i = (py * w + px) * 3;
                                     sum += comp == 0
                                         ? -0.168736f * pixels[i] - 0.331264f * pixels[i + 1] + 0.5f * pixels[i + 2]
                                         : 0.5f * pixels[i] - 0.418688f * pixels[i + 1] - 0.081312f * pixels[i + 2];
                                 }
-                            block[y * 8 + x] = sum / (hs * hs);
+                            block[y * 8 + x] = sum / (hs * vs);
                         }
                     if (comp == 0) dcCb = EncodeBlock(bw, block, tmp, qChroma, dcCb, DcChroma, AcChroma);
                     else dcCr = EncodeBlock(bw, block, tmp, qChroma, dcCr, DcChroma, AcChroma);
