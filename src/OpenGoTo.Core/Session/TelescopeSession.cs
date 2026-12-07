@@ -409,6 +409,7 @@ public partial class TelescopeSession : ObservableObject
     {
         _statusTimer.Stop();
         _movingAxes.Clear(); // or an arrow held when the connection went would never move again
+        UpdateCameraMotion();
         var mount = _mount;
         _mount = null;
         if (mount is not null)
@@ -470,6 +471,7 @@ public partial class TelescopeSession : ObservableObject
         _weatherFetch?.Cancel();
         StopMovers();
         await CleanupMountAsync();
+        await ShutdownCameraAsync();
     }
 
     private void SaveConnectionSettings()
@@ -582,6 +584,7 @@ public partial class TelescopeSession : ObservableObject
     public async Task StartMoveAsync(MountAxis axis, int direction)
     {
         if (_mount is null || !_movingAxes.Add(axis)) return;
+        NoteArrowMotion();
         bool reverse = axis == MountAxis.Azimuth ? ReverseAzimuthButtons : ReverseAltitudeButtons;
         if (NudgeFollower(axis, direction * (reverse ? -1 : 1))) return;
         int rate = direction * SlewRate * (reverse ? -1 : 1);
@@ -592,6 +595,7 @@ public partial class TelescopeSession : ObservableObject
     public async Task StopMoveAsync(MountAxis axis)
     {
         if (_mount is null || !_movingAxes.Remove(axis)) return;
+        NoteArrowMotion();
         if (NudgeFollower(axis, 0)) return;
         await StopReliablyAsync(m => m.MoveAxisAsync(axis, 0, Timeout(5)), null);
         _ = PollFastWhileMovingAsync();
@@ -631,6 +635,7 @@ public partial class TelescopeSession : ObservableObject
     private async Task AbortAsync()
     {
         _movingAxes.Clear();
+        UpdateCameraMotion();
         await StopReliablyAsync(m => m.AbortAsync(Timeout(5)), "Stopped.");
     }
 
@@ -707,6 +712,7 @@ public partial class TelescopeSession : ObservableObject
         if (_mount is null) return; // disconnected while the question was up
 
         var target = obj.GetPositionOfDate(now, Site);
+        NoteCameraGoto();
         await RunMountActionAsync(m => m.GotoAsync(target, Timeout(10)), $"Slewing to {obj.DisplayName}...");
     }
 

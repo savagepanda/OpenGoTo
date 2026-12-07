@@ -67,6 +67,15 @@ public sealed record ConnectionOption(ConnectionKind Kind, string Label, string 
     ];
 }
 
+/// <summary>Which camera the Camera page uses. Saved settings store the number, so new kinds go at the end.</summary>
+public enum CameraKind
+{
+    None = 0,
+    Simulator = 1,
+    AscomDriver = 2,
+    Alpaca = 3,
+}
+
 /// <summary>The size steps of the Sky view's map, smallest first.</summary>
 public enum MiniMapSize
 {
@@ -175,6 +184,48 @@ public sealed class AppSettings
 
     /// <summary>The fastest the mount is asked to turn while following a satellite or aircraft (°/s, per axis).</summary>
     public double FollowMaxRateDegPerSec { get; set; } = FollowLimits.DefaultMaxRateDegPerSec;
+
+    /// <summary>The camera for live stacking.</summary>
+    public CameraKind CameraConnection { get; set; } = CameraKind.None;
+
+    /// <summary>ProgID of the ASCOM camera driver last used.</summary>
+    public string CameraAscomDriver { get; set; } = "";
+
+    public string CameraHost { get; set; } = "localhost";
+    public int CameraPort { get; set; } = AscomMount.DefaultAlpacaPort;
+    public int CameraDevice { get; set; }
+
+    /// <summary>Each frame's exposure (s).</summary>
+    public double CameraExposureSec { get; set; } = 5;
+
+    /// <summary>The camera's gain; -1 for the camera's own default.</summary>
+    public int CameraGain { get; set; } = -1;
+
+    /// <summary>The size of one picture pixel, in sensor pixels.</summary>
+    public int CameraBin { get; set; } = 2;
+
+    /// <summary>The sensor's pixel size (µm) when the driver's is wrong or missing; 0 to use the driver's.</summary>
+    public double CameraPixelSizeUm { get; set; }
+
+    /// <summary>A focal reducer's factor (0.63 for the usual SCT reducer); 1 for none.</summary>
+    public double ReducerFactor { get; set; } = 1.0;
+
+    /// <summary>Leave satellites, planes and cosmic rays out of the stack.</summary>
+    public bool CameraRejectOutliers { get; set; } = true;
+
+    /// <summary>Take the light-pollution glow out of the stacked picture.</summary>
+    public bool CameraRemoveGradient { get; set; } = true;
+
+    /// <summary>Where the stretched picture puts the sky background (0..1).</summary>
+    public double StretchBrightness { get; set; } = 0.2;
+
+    /// <summary>How far below the sky background (in noise levels) the stretch puts black.</summary>
+    public double StretchBlackClip { get; set; } = 2.8;
+
+    public double StretchSaturation { get; set; } = 1.3;
+
+    /// <summary>Start a new stack after a GoTo.</summary>
+    public bool ResetStackOnSlew { get; set; } = true;
 
     /// <summary>The telescope's key, in its link and QR code: only browsers and phones given it can use the telescope.</summary>
     public string PhoneKey { get; set; } = "";
