@@ -472,6 +472,7 @@ public partial class TelescopeSession : ObservableObject
         StopMovers();
         await CleanupMountAsync();
         await ShutdownCameraAsync();
+        await ShutdownVideoAsync();
     }
 
     private void SaveConnectionSettings()

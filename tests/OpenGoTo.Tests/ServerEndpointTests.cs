@@ -142,4 +142,66 @@ public sealed class ServerEndpointTests : IAsyncLifetime
         Assert.Equal("M 31", selected.GetProperty("id").GetString());
         Assert.Contains("Andromeda", selected.GetProperty("title").GetString());
     }
+
+    // --- planetary video ------------------------------------------------------------------------------
+
+    [Fact]
+    public async Task Planet_video_streams_as_mjpeg_and_gives_a_stacked_picture()
+    {
+        Assert.True(Result(await PostAsync("api/desk/set", new { cameraMode = "Planets", videoDevice = "simulator", videoMode = "640x480-Yuy2-30", planetClipSec = 5 })).Ok);
+        Assert.True(Result(await PostAsync("api/desk/command", new { name = "startVideo" })).Ok);
+        var video = (await GetJsonAsync("api/desk/state")).GetProperty("camera").GetProperty("video");
+        Assert.True(video.GetProperty("connected").GetBoolean(), video.GetProperty("error").GetString());
+        Assert.NotEmpty(video.GetProperty("modes").EnumerateArray());
+
+        using (var plain = _server.Client(withKey: false))
+        using (var r = await plain.GetAsync("api/desk/camera/live", HttpCompletionOption.ResponseHeadersRead))
+            Assert.Equal(HttpStatusCode.Unauthorized, r.StatusCode);
+        using (var r = await _http.GetAsync("api/desk/camera/planet")) Assert.Equal(HttpStatusCode.NotFound, r.StatusCode);
+
+        // The live view: multipart, one JPEG after another.
+        using (var cts = new CancellationTokenSource(TimeSpan.FromSeconds(20)))
+        using (var live = await _http.GetAsync("api/desk/camera/live", HttpCompletionOption.ResponseHeadersRead, cts.Token))
+        {
+            Assert.Equal(HttpStatusCode.OK, live.StatusCode);
+            Assert.Equal("multipart/x-mixed-replace", live.Content.Headers.ContentType?.MediaType);
+            await using var body = await live.Content.ReadAsStreamAsync(cts.Token);
+            var buffer = new byte[64 * 1024];
+            var seen = new List<byte>();
+            while (seen.Count < 4096)
+            {
+                int n = await body.ReadAsync(buffer, cts.Token);
+                Assert.True(n > 0, "the stream ended");
+                seen.AddRange(buffer.AsSpan(0, n).ToArray());
+            }
+            var text = System.Text.Encoding.ASCII.GetString(seen.ToArray(), 0, 200);
+            Assert.StartsWith("--frame\r\nContent-Type: image/jpeg\r\nContent-Length: ", text);
+            int start = text.IndexOf("\r\n\r\n", StringComparison.Ordinal) + 4;
+            Assert.Equal(0xFF, seen[start]);
+            Assert.Equal(0xD8, seen[start + 1]);
+        }
+
+        // Record once the planet is found; the stacked picture comes as JPEG.
+        var until = DateTime.UtcNow.AddSeconds(30);
+        while ((await GetJsonAsync("api/desk/state")).GetProperty("camera").GetProperty("video").GetProperty("discPx").ValueKind == JsonValueKind.Null)
+        {
+            Assert.True(DateTime.UtcNow < until, "the planet wasn't found");
+            await Task.Delay(200);
+        }
+        Assert.True(Result(await PostAsync("api/desk/command", new { name = "recordPlanet" })).Ok);
+        until = DateTime.UtcNow.AddSeconds(60);
+        while (!(await GetJsonAsync("api/desk/state")).GetProperty("camera").GetProperty("video").GetProperty("hasPlanet").GetBoolean())
+        {
+            Assert.True(DateTime.UtcNow < until, "no stacked planet");
+            await Task.Delay(250);
+        }
+        using (var r = await _http.GetAsync("api/desk/camera/planet"))
+        {
+            Assert.Equal(HttpStatusCode.OK, r.StatusCode);
+            Assert.Equal("image/jpeg", r.Content.Headers.ContentType?.MediaType);
+        }
+        using (var r = await _http.GetAsync("api/desk/camera/planet.png"))
+            Assert.Equal("image/png", r.Content.Headers.ContentType?.MediaType);
+        Assert.True(Result(await PostAsync("api/desk/command", new { name = "stopVideo" })).Ok);
+    }
 }

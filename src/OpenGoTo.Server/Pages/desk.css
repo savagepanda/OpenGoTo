@@ -192,6 +192,11 @@ a.button.disabled { opacity: .45; pointer-events: none; }
 p.warn { color: var(--warn); }
 p.err { color: #ff8a80; }
 .form .cam-hide { display: none; }
+.cam-modes { margin-bottom: 8px; }
+.cam-modes button.on { background: #24364d; border-color: #4a6a94; }
+.cam-zoom { position: absolute; left: 6px; top: 6px; padding: 2px 8px; opacity: .75; }
+.cam-zoom.on { opacity: 1; background: #24364d; }
+#vidProgress { flex: 1; min-width: 120px; }
 
 html.night body { filter: grayscale(1) brightness(.62) contrast(1.1); }
 html.night::after { content: ""; position: fixed; inset: 0; background: #ff1a00; mix-blend-mode: multiply; pointer-events: none; z-index: 1000; }

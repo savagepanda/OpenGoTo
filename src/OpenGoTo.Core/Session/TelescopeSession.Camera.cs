@@ -305,6 +305,8 @@ public partial class TelescopeSession
     public async Task UseCameraAsync(ICamera camera)
     {
         if (_camera is not null) await DisconnectCameraAsync();
+        // One camera at a time: planetary video lets go of its camera.
+        if (_video is not null) await StopVideoAsync();
         CameraError = "";
         CameraState = "Connecting...";
         try

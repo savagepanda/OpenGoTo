@@ -76,6 +76,13 @@ public enum CameraKind
     Alpaca = 3,
 }
 
+/// <summary>What the Camera page does: live stacking of faint things, or planetary video.</summary>
+public enum CameraMode
+{
+    DeepSky = 0,
+    Planets = 1,
+}
+
 /// <summary>The size steps of the Sky view's map, smallest first.</summary>
 public enum MiniMapSize
 {
@@ -226,6 +233,44 @@ public sealed class AppSettings
 
     /// <summary>Start a new stack after a GoTo.</summary>
     public bool ResetStackOnSlew { get; set; } = true;
+
+    /// <summary>Deep sky (live stacking) or planets (video).</summary>
+    public CameraMode CameraMode { get; set; } = CameraMode.DeepSky;
+
+    /// <summary>The video camera for planets: its stable id, or "simulator"; empty for none.</summary>
+    public string VideoDevice { get; set; } = "";
+
+    /// <summary>The video mode last used, as <c>VideoMode.Key</c> (e.g. "1920x1080-Mjpg-60").</summary>
+    public string VideoMode { get; set; } = "";
+
+    /// <summary>Each video frame's exposure (ms).</summary>
+    public double VideoExposureMs { get; set; } = 10;
+
+    /// <summary>The video camera's gain; -1 for its own default.</summary>
+    public int VideoGain { get; set; } = -1;
+
+    /// <summary>The video camera's pixel size (µm), for the scale check; 0 when not known.</summary>
+    public double VideoPixelSizeUm { get; set; }
+
+    /// <summary>How long a planet recording runs (s).</summary>
+    public int PlanetClipSec { get; set; } = 60;
+
+    /// <summary>The share of a recording's frames that are stacked (%), the sharpest.</summary>
+    public double PlanetKeepPercent { get; set; } = 15;
+
+    /// <summary>The most memory the kept frames may take (MB).</summary>
+    public int PlanetMemoryMb { get; set; } = 256;
+
+    /// <summary>Also save each recording (the box round the planet) as SER, for AutoStakkert and the like.</summary>
+    public bool PlanetSaveClip { get; set; }
+
+    /// <summary>Line up red and blue on green in the stack (low planets show coloured fringes).</summary>
+    public bool CorrectDispersion { get; set; } = true;
+
+    public double SharpenAmount { get; set; } = 0.5;
+    public double SharpenFine { get; set; } = 1.0;
+    public double SharpenMedium { get; set; } = 0.6;
+    public double SharpenCoarse { get; set; } = 0.25;
 
     /// <summary>The telescope's key, in its link and QR code: only browsers and phones given it can use the telescope.</summary>
     public string PhoneKey { get; set; } = "";

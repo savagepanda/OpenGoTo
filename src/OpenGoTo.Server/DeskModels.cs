@@ -78,7 +78,23 @@ public sealed record DeskCamera(
     DeskCameraSettings Settings,
     // The camera's limits, once connected.
     string? Layout, bool CameraMadeColour, double? ExposureMinSec, double? ExposureMaxSec, int? GainMin, int? GainMax, int? GainDefault,
-    IReadOnlyList<DeskCameraBin> Bins, double? DriverPixelUm, double? EffectivePixelUm, bool AscomAvailable);
+    IReadOnlyList<DeskCameraBin> Bins, double? DriverPixelUm, double? EffectivePixelUm, bool AscomAvailable,
+    // Planetary video (the live view comes from camera/live, the result from camera/planet).
+    string Mode, DeskVideo Video);
+
+/// <summary>Planetary video: the stream, the planet in view, a recording, and the last result.</summary>
+public sealed record DeskVideo(
+    bool Supported, bool Connected, string Description, string State, string Error, string Device, string? ModeNow,
+    IReadOnlyList<DeskVideoMode> Modes, double ExposureMs, int Gain, double? ExposureMinMs, double? ExposureMaxMs,
+    int? GainMin, int? GainMax, int? GainDefault, double PixelSizeUm,
+    double Fps, double? ModeFps, long Dropped, double? PeakPercent, double? DiscPx, double? ArcsecPerPx, string ScaleWarning,
+    bool Recording, double Progress, int Graded, int Kept, int Skipped, int? CropSize,
+    int ClipSec, double KeepPercent, bool SaveClip, long? ClipBytes, bool CorrectDispersion,
+    int PlanetSeq, bool HasPlanet, string PlanetSummary,
+    double SharpenAmount, double SharpenFine, double SharpenMedium, double SharpenCoarse, string? Planet);
+
+/// <summary>A video mode the camera offers: its key (for the setting) and how it reads.</summary>
+public sealed record DeskVideoMode(string Key, string Text);
 
 public sealed record DeskCameraSettings(
     string AscomDriver, string Host, int Port, int Device, double ExposureSec, int Gain, int Bin, double PixelSizeUm, double Reducer,

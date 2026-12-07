@@ -223,6 +223,11 @@ public static class DeskApi
         ["resetStack"] = (s, _) => s.ResetStackCommand,
         ["saveStack"] = (s, _) => s.SaveStackCommand,
         ["takeDarks"] = (s, _) => s.TakeDarksCommand,
+        ["startVideo"] = (s, _) => s.StartVideoCommand,
+        ["stopVideo"] = (s, _) => s.StopVideoCommand,
+        ["recordPlanet"] = (s, _) => s.RecordPlanetCommand,
+        ["cancelRecording"] = (s, _) => s.CancelRecordingCommand,
+        ["savePlanet"] = (s, _) => s.SavePlanetCommand,
     };
 
     private static readonly HashSet<string> NudgeDirections = ["Up", "Down", "Left", "Right"];
@@ -362,6 +367,23 @@ public static class DeskApi
         ["stretchBlackClip"] = (s, v) => s.StretchBlackClip = Finite(v),
         ["stretchSaturation"] = (s, v) => s.StretchSaturation = Finite(v),
         ["resetStackOnSlew"] = (s, v) => s.ResetStackOnSlew = v.GetBoolean(),
+        ["cameraMode"] = (s, v) =>
+        {
+            if (Enum.TryParse<CameraMode>(v.GetString(), out var mode) && Enum.IsDefined(mode)) s.CameraMode = mode;
+        },
+        ["videoDevice"] = (s, v) => s.VideoDevice = Text(v, 500),
+        ["videoMode"] = (s, v) => s.VideoMode = Text(v, 60),
+        ["videoExposureMs"] = (s, v) => s.VideoExposureMs = Finite(v),
+        ["videoGain"] = (s, v) => s.VideoGain = v.GetInt32(),
+        ["videoPixelSizeUm"] = (s, v) => s.VideoPixelSizeUm = Finite(v),
+        ["planetClipSec"] = (s, v) => s.PlanetClipSec = v.GetInt32(),
+        ["planetKeepPercent"] = (s, v) => s.PlanetKeepPercent = Finite(v),
+        ["planetSaveClip"] = (s, v) => s.PlanetSaveClip = v.GetBoolean(),
+        ["correctDispersion"] = (s, v) => s.CorrectDispersion = v.GetBoolean(),
+        ["sharpenAmount"] = (s, v) => s.SharpenAmount = Finite(v),
+        ["sharpenFine"] = (s, v) => s.SharpenFine = Finite(v),
+        ["sharpenMedium"] = (s, v) => s.SharpenMedium = Finite(v),
+        ["sharpenCoarse"] = (s, v) => s.SharpenCoarse = Finite(v),
     };
 
     private static string Text(JsonElement v, int max)
