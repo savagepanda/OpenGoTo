@@ -1,13 +1,18 @@
 "use strict";
-// The Camera page: the live stack's picture, its buttons and settings, and which camera to use.
+// The Camera page: deep sky (the live stack's picture, its buttons and settings, and which camera to use) and
+// planets (the video camera's live view, recording, and the stacked, sharpened result).
 // Uses desk.js's helpers ($, api, command, setValues, S...). Copes with S.camera missing (the demo has no server).
 
 const cameraPage = (() => {
   let shownSeq = -1, devices = null, finding = false, binKey = "", driverKey = "", foundKey = "";
+  let liveUrl = "", zoom = false, planetShown = -1, videoDevices = null, findingVideo = false, videoDeviceKey = "", videoModeKey = "";
 
   const frameUrl = seq => `api/desk/camera/frame?k=${encodeURIComponent(KEY)}&seq=${seq}`;
   const fitsUrl = () => `api/desk/camera/stack.fits?k=${encodeURIComponent(KEY)}`;
   const isOpen = () => openPage === "camera";
+  const liveSrc = () => `api/desk/camera/live?k=${encodeURIComponent(KEY)}${zoom ? "&crop=1" : ""}`;
+  const planetUrl = seq => `api/desk/camera/planet?k=${encodeURIComponent(KEY)}&seq=${seq}`;
+  const pngUrl = () => `api/desk/camera/planet.png?k=${encodeURIComponent(KEY)}`;
 
   function duration(sec) {
     sec = Math.round(sec);
@@ -37,7 +42,16 @@ const cameraPage = (() => {
     sky.setCameraFrame(c && c.connected && c.fieldWidthDeg ? { widthDeg: c.fieldWidthDeg, heightDeg: c.fieldHeightDeg } : null);
     $("camOff").hidden = !!c;
     $("camOn").hidden = !c;
+    const v = c && c.video, planets = !!v && c.mode === "Planets";
+    // The live video streams only while it is on screen.
+    setLive(planets && isOpen() && v.connected);
     if (!c || !isOpen()) return;
+    $("camModeDeep").classList.toggle("on", !planets);
+    $("camModePlanets").classList.toggle("on", planets);
+    $("camModePlanets").hidden = !v;
+    $("camDeep").hidden = planets;
+    $("camPlanets").hidden = !planets;
+    if (planets) { renderPlanets(v); return; }
     const st = c.settings, busy = c.stacking || c.takingDarks;
 
     // The picture: fetched again when the server has a new one.
@@ -128,6 +142,128 @@ const cameraPage = (() => {
     setText("camError", c.error);
   }
 
+  // --- planets ---
+
+  function setLive(on) {
+    const url = on ? liveSrc() : "";
+    if (url === liveUrl) return;
+    liveUrl = url;
+    // A new address ends the old stream (a blank picture when there is none to show).
+    $("vidImg").src = url || "data:image/gif;base64,R0lGODlhAQABAAAAACw=";
+  }
+
+  function bytes(n) {
+    return n >= 1e9 ? (n / 1e9).toFixed(1) + " GB" : Math.max(1, Math.round(n / 1e6)) + " MB";
+  }
+
+  function videoLine(v) {
+    if (!v.connected) return v.state;
+    const parts = [v.state, `${Math.round(v.fps)} fps` + (v.modeFps ? ` of ${Math.round(v.modeFps)}` : "")];
+    if (v.recording) parts.push(`${v.graded} graded, ${v.kept} kept` + (v.skipped ? `, ${v.skipped} without the planet` : ""));
+    if (v.discPx != null) parts.push(`${v.planet || "Planet"} ${Math.round(v.discPx)} px across`);
+    else if (!v.recording) parts.push("no planet in view");
+    if (v.peakPercent != null) parts.push(`Peak ${v.peakPercent}%`);
+    if (v.arcsecPerPx != null) parts.push(`${v.arcsecPerPx.toFixed(2)}″/px`);
+    if (v.dropped) parts.push(`${v.dropped} dropped`);
+    return parts.join(" · ");
+  }
+
+  function videoWarnings(v) {
+    const w = [];
+    if (!v.connected) return w;
+    if (v.scaleWarning) w.push(v.scaleWarning);
+    if (v.peakPercent != null && v.peakPercent >= 98) w.push(`The planet is overexposed (Peak ${v.peakPercent}%): lower the gain or the exposure.`);
+    else if (v.peakPercent != null && v.peakPercent < 35) w.push(`The planet is dim (Peak ${v.peakPercent}%): raise the gain until Peak reads 60-80%.`);
+    if (v.modeFps && v.fps > 0 && v.fps < v.modeFps * 0.8)
+      w.push(`The camera sends ${Math.round(v.fps)} fps of ${Math.round(v.modeFps)}: ` + (v.exposureMs > 1000 / v.modeFps
+        ? "the exposure is longer than a frame lasts."
+        : "USB or this computer can't keep up; a smaller mode" + (/-Mjpg-/.test(v.modeNow || "") ? "" : " or an MJPG one") + " helps."));
+    return w;
+  }
+
+  function renderPlanets(v) {
+    $("vidImg").hidden = !v.connected;
+    $("vidEmpty").hidden = v.connected;
+    setText("vidEmpty", v.device ? "Press Start video." : "Choose the video camera below and press Start video.");
+    $("vidZoom").classList.toggle("on", zoom);
+    $("vidZoom").disabled = !v.connected;
+    setText("vidStatus", videoLine(v));
+    const warnings = videoWarnings(v);
+    $("vidWarn").hidden = !warnings.length;
+    setText("vidWarn", warnings.join(" "));
+
+    $("vidRecord").disabled = !v.connected || v.recording || v.discPx == null;
+    $("vidCancel").disabled = !v.recording;
+    $("vidProgress").hidden = !v.recording;
+    $("vidProgress").value = v.progress;
+    setVal($("vidClip"), String(v.clipSec));
+    setVal($("vidKeep"), v.keepPercent);
+    setCheck($("vidSaveClip"), v.saveClip);
+    setText("vidClipSize", v.clipBytes != null ? `(about ${bytes(v.clipBytes)} for this length)` : "");
+    setCheck($("vidDispersion"), v.correctDispersion);
+
+    // The result: fetched again when the server has a new one.
+    if (v.planetSeq !== planetShown) {
+      planetShown = v.planetSeq;
+      const none = () => { $("planetImg").hidden = true; $("planetEmpty").hidden = false; };
+      if (!v.hasPlanet) none();
+      else {
+        const img = new Image();
+        img.onload = () => { $("planetImg").src = img.src; $("planetImg").hidden = false; $("planetEmpty").hidden = true; };
+        img.onerror = none;
+        img.src = planetUrl(v.planetSeq);
+      }
+    }
+    setText("planetSummary", v.planetSummary);
+    setVal($("shAmount"), v.sharpenAmount);
+    setVal($("shFine"), v.sharpenFine);
+    setVal($("shMedium"), v.sharpenMedium);
+    setVal($("shCoarse"), v.sharpenCoarse);
+    $("planetSave").disabled = !v.hasPlanet;
+    $("planetDownload").classList.toggle("disabled", !v.hasPlanet);
+    $("planetDownload").href = v.hasPlanet ? pngUrl() : "#";
+
+    // The camera
+    if (!videoDevices && !findingVideo) findVideoDevices();
+    const devs = (videoDevices ? videoDevices.devices : []).map(d => [d.id, d.name]);
+    if (v.device && !devs.some(d => d[0] === v.device)) devs.push([v.device, findingVideo ? "Looking…" : "Not plugged in: " + v.device]);
+    if (!v.device) devs.unshift(["", findingVideo ? "Looking…" : "Choose…"]);
+    const dk = JSON.stringify(devs);
+    if (dk !== videoDeviceKey && document.activeElement !== $("vidDevice")) { videoDeviceKey = dk; fillSelect($("vidDevice"), devs, v.device); }
+    else setVal($("vidDevice"), v.device);
+    $("vidDevice").disabled = v.recording;
+    $("vidFind").disabled = findingVideo;
+    const modes = v.modes.map(m => [m.key, m.text]);
+    if (!modes.length) modes.push(["", "Start the video to see its modes"]);
+    const mk = JSON.stringify(modes);
+    if (mk !== videoModeKey && document.activeElement !== $("vidMode")) { videoModeKey = mk; fillSelect($("vidMode"), modes, v.modeNow || ""); }
+    else setVal($("vidMode"), v.modeNow || "");
+    $("vidMode").disabled = !v.connected || v.recording;
+    setText("vidModeNote", v.connected ? "the largest size the camera sends at 30 fps or more is usually best" : "");
+    setVal($("vidExposure"), v.exposureMs);
+    setText("vidExposureNote", v.exposureMaxMs != null
+      ? `ms; 5-15 for planets (this camera: ${+v.exposureMinMs.toPrecision(2)}-${+v.exposureMaxMs.toPrecision(3)})` : "ms; 5-15 for planets");
+    setVal($("vidGain"), v.gain < 0 ? "" : v.gain);
+    $("vidGain").placeholder = v.gainDefault != null ? String(v.gainDefault) : "";
+    setText("vidGainNote", (v.gainMax != null ? `${v.gainMin}-${v.gainMax}; ` : "") + "raise it until Peak reads 60-80%");
+    setVal($("vidPixel"), v.pixelSizeUm > 0 ? v.pixelSizeUm : "");
+    $("vidStart").disabled = !v.device || v.recording;
+    setText("vidStart", v.connected ? "Restart video" : "Start video");
+    $("vidStop").disabled = !v.connected;
+    setText("vidDesc", v.connected ? v.description
+      : !v.supported ? "USB video cameras work on Windows and Linux; macOS isn't supported yet. The simulated camera works anywhere." : "");
+    $("vidError").hidden = !v.error;
+    setText("vidError", v.error);
+  }
+
+  async function findVideoDevices() {
+    findingVideo = true;
+    try { videoDevices = await api("desk/camera/video-devices"); }
+    catch (e) { fail(e); videoDevices = { devices: [] }; }
+    finally { findingVideo = false; render(); }
+    if (videoDevices.note) setText("vidDesc", videoDevices.note);
+  }
+
   async function findDevices() {
     finding = true;
     render();
@@ -138,6 +274,7 @@ const cameraPage = (() => {
 
   function load() {
     shownSeq = -1;
+    planetShown = -1;
     render();
   }
 
@@ -174,6 +311,36 @@ const cameraPage = (() => {
   onSet("camDevice", "cameraDevice", num);
   onSet("camReducer", "reducerFactor", num);
   $("camPixel").onchange = () => setValues({ cameraPixelSizeUm: num($("camPixel")) ?? 0 });
+  const fullScreen = id => () => {
+    if (document.fullscreenElement) document.exitFullscreen();
+    else if ($(id).requestFullscreen) $(id).requestFullscreen().catch(() => {});
+  };
+
+  $("camModeDeep").onclick = () => setValues({ cameraMode: "DeepSky" });
+  $("camModePlanets").onclick = () => setValues({ cameraMode: "Planets" });
+  $("vidZoom").onclick = () => { zoom = !zoom; render(); };
+  $("vidFull").onclick = fullScreen("vidView");
+  $("vidRecord").onclick = () => command("recordPlanet");
+  $("vidCancel").onclick = () => command("cancelRecording");
+  onSet("vidClip", "planetClipSec", el => +el.value);
+  onSet("vidKeep", "planetKeepPercent", num);
+  onSet("vidSaveClip", "planetSaveClip", el => el.checked);
+  onSet("vidDispersion", "correctDispersion", el => el.checked);
+  // The sharpen sliders redraw the result as they move, without recording again.
+  for (const [id, key] of [["shAmount", "sharpenAmount"], ["shFine", "sharpenFine"], ["shMedium", "sharpenMedium"], ["shCoarse", "sharpenCoarse"]]) {
+    let timer = 0;
+    $(id).oninput = () => { clearTimeout(timer); timer = setTimeout(() => setValues({ [key]: +$(id).value }), 120); };
+  }
+  $("planetSave").onclick = () => command("savePlanet");
+  onSet("vidDevice", "videoDevice", el => el.value);
+  $("vidFind").onclick = findVideoDevices;
+  onSet("vidMode", "videoMode", el => el.value);
+  onSet("vidExposure", "videoExposureMs", num);
+  $("vidGain").onchange = () => setValues({ videoGain: num($("vidGain")) ?? -1 });
+  $("vidPixel").onchange = () => setValues({ videoPixelSizeUm: num($("vidPixel")) ?? 0 });
+  $("vidStart").onclick = () => command("startVideo");
+  $("vidStop").onclick = () => command("stopVideo");
+
   $("camFound").onchange = () => {
     const a = devices && devices.alpaca[+$("camFound").value];
     if (a) setValues({ cameraHost: a.host, cameraPort: a.port, cameraDevice: a.device });
