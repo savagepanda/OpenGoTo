@@ -87,7 +87,9 @@ public class SafetyTests
 
         // Down at full speed (4°/s): it stops on its own just above 5°.
         await mount.MoveAxisAsync(MountAxis.Altitude, -9, CancellationToken.None);
-        await WaitUntilAsync(() => !sim.IsMoving(MountAxis.Altitude), 6);
+        // The simulator stops the motor as the stop arrives; the mount logs it once the reply is back.
+        bool StopLogged() { lock (log) return log.Any(l => l.StartsWith("Stopped:")); }
+        await WaitUntilAsync(() => !sim.IsMoving(MountAxis.Altitude) && StopLogged(), 6);
         Assert.False(sim.IsMoving(MountAxis.Altitude));
         double alt = SkyAlt(sim, mount);
         Assert.InRange(alt, 4.8, 8);

@@ -147,6 +147,9 @@ public sealed class AuxSimulator : IAsyncDisposable
             while (!_cts.IsCancellationRequested)
             {
                 var client = await _listener.AcceptTcpClientAsync(_cts.Token).ConfigureAwait(false);
+                // Each request is answered with two small writes (the bus echo, then the reply). With
+                // Nagle's algorithm on, the reply waits for the echo's ACK, which Linux delays ~40 ms.
+                client.NoDelay = true;
                 _ = Task.Run(() => ServeClientAsync(client));
             }
         }
