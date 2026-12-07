@@ -104,6 +104,16 @@ public static class Transforms
         return r / 60.0;
     }
 
+    /// <summary>
+    /// The parallactic angle: at <paramref name="eq"/>, the angle from the direction to the north celestial pole
+    /// to the direction to the zenith, measured through east. An alt-az telescope's field turns by this as it tracks.
+    /// </summary>
+    public static double ParallacticAngleDeg(EquatorialCoordinates eq, ObserverLocation site, DateTime utc)
+    {
+        double ha = LocalSiderealDeg(utc, site.LongitudeDeg) - eq.RaDeg;
+        return Atan2D(SinD(ha), TanD(site.LatitudeDeg) * CosD(eq.DecDeg) - SinD(eq.DecDeg) * CosD(ha));
+    }
+
     /// <summary>The true altitude of something seen at <paramref name="apparentAltDeg"/>: undoes <see cref="RefractionDeg"/>.</summary>
     public static double TrueAltitudeDeg(double apparentAltDeg)
     {

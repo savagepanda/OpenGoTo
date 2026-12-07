@@ -1,6 +1,3 @@
-using System.Collections.Concurrent;
-using System.Net.Http;
-using System.Net.Sockets;
 using ASCOM.Alpaca.Clients;
 using ASCOM.Alpaca.Discovery;
 using ASCOM.Common;
@@ -39,7 +36,7 @@ public sealed class AscomMount : IMount
     private readonly int[] _axisRates = new int[2];
     private readonly bool[] _canMove = new bool[2];
     private readonly (double Min, double Max)[][] _rates = [[], []];
-    private DriverThread? _thread;
+    private AscomDriverThread? _thread;
     private ITelescopeV3? _t;
     private Task<MountStatus>? _statusCall;
     private EquatorialCoordinateType _system = EquatorialCoordinateType.Topocentric;
@@ -93,7 +90,7 @@ public sealed class AscomMount : IMount
     public static Task ShowSetupDialogAsync(string progId)
     {
         if (!OperatingSystem.IsWindows()) throw new PlatformNotSupportedException("ASCOM drivers need Windows.");
-        var thread = new DriverThread("ASCOM setup", sta: true);
+        var thread = new AscomDriverThread("ASCOM setup", sta: true);
 #pragma warning disable CA1416 // checked above
         return thread.RunAsync(() =>
         {
@@ -125,7 +122,7 @@ public sealed class AscomMount : IMount
 
     public async Task ConnectAsync(CancellationToken ct)
     {
-        _thread = new DriverThread("ASCOM telescope", sta: _isCom);
+        _thread = new AscomDriverThread("ASCOM telescope", sta: _isCom);
         var siteDiff = await RunAsync(() =>
         {
             _t = _create();
@@ -334,62 +331,5 @@ public sealed class AscomMount : IMount
         return Translate(thread.RunAsync(call)).WaitAsync(ct);
     }
 
-    /// <summary>Turns driver exceptions into the ones the app handles: IOException for lost contact, InvalidOperationException for refusals.</summary>
-    private async Task<T> Translate<T>(Task<T> task)
-    {
-        try
-        {
-            return await task.ConfigureAwait(false);
-        }
-        catch (Exception ex) when (ex is not (InvalidOperationException or IOException or TimeoutException or OperationCanceledException))
-        {
-            if (ex is HttpRequestException or SocketException or ASCOM.NotConnectedException or System.Runtime.InteropServices.COMException)
-                throw new IOException(ex.Message, ex);
-            throw new InvalidOperationException($"{_name}: {ex.Message}", ex);
-        }
-        catch (TaskCanceledException ex)
-        {
-            throw new TimeoutException($"{_name} didn't answer in time.", ex); // HTTP timeouts in the Alpaca client
-        }
-    }
-
-    /// <summary>
-    /// Runs every call into a driver on one thread, in order. COM drivers must be called from the
-    /// single-threaded apartment that created them; .NET's blocking waits on an STA thread pump COM messages.
-    /// </summary>
-    private sealed class DriverThread : IDisposable
-    {
-        private readonly BlockingCollection<Action> _queue = [];
-
-        public DriverThread(string name, bool sta)
-        {
-            var thread = new Thread(() => { foreach (var work in _queue.GetConsumingEnumerable()) work(); })
-            {
-                IsBackground = true,
-                Name = name,
-            };
-            if (sta && OperatingSystem.IsWindows()) thread.SetApartmentState(ApartmentState.STA);
-            thread.Start();
-        }
-
-        public Task<T> RunAsync<T>(Func<T> call)
-        {
-            var tcs = new TaskCompletionSource<T>(TaskCreationOptions.RunContinuationsAsynchronously);
-            try
-            {
-                _queue.Add(() =>
-                {
-                    try { tcs.SetResult(call()); }
-                    catch (Exception ex) { tcs.SetException(ex); }
-                });
-            }
-            catch (InvalidOperationException)
-            {
-                tcs.SetException(new IOException("The telescope is not connected."));
-            }
-            return tcs.Task;
-        }
-
-        public void Dispose() => _queue.CompleteAdding();
-    }
+    private Task<T> Translate<T>(Task<T> task) => AscomDriverThread.Translate(task, _name);
 }
