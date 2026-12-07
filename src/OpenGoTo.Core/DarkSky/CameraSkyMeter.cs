@@ -1,5 +1,7 @@
 using System.Numerics;
 using OpenGoTo.Core.Astronomy;
+using OpenGoTo.Core.Imaging;
+using Spot = OpenGoTo.Core.Imaging.StarSpot;
 
 namespace OpenGoTo.Core.DarkSky;
 
@@ -70,7 +72,7 @@ public sealed record CameraSkyReading
 /// </summary>
 public static class CameraSkyMeter
 {
-    private const int BlockPx = 32;               // the background is estimated in blocks this size
+    private const int BlockPx = SkyBackground.DefaultBlockPx;             // the background is estimated in blocks this size
     private const double DetectSigma = 5;         // a star's peak must stand this many noise levels above the sky
     private const double PairMagnitude = 3.8;     // stars tried as the brightest spots' partners
     private const double MatchMagnitude = 4.5;    // stars that confirm a guess
@@ -114,14 +116,12 @@ public static class CameraSkyMeter
 
     // --- The picture ------------------------------------------------------------------------------
 
-    private sealed record Spot(double X, double Y, double Flux, int SaturatedPixels, bool Glare);
-
     private sealed class Picture
     {
         public readonly float[] Img;
         public readonly byte[] Sat;
-        public readonly int W, H, Frames, Nx, Ny, SatLimit;
-        public readonly double[] Level, Sigma;
+        public readonly int W, H, Frames, SatLimit;
+        public readonly SkyBackground Background;
 
         public Picture(SkyCapture capture)
         {
@@ -131,27 +131,7 @@ public static class CameraSkyMeter
             H = capture.Info.Height;
             Frames = capture.Info.Frames;
             SatLimit = Math.Max(0, Frames / 20); // saturated in more than 5% of the frames
-            Nx = (W + BlockPx - 1) / BlockPx;
-            Ny = (H + BlockPx - 1) / BlockPx;
-            Level = new double[Nx * Ny];
-            Sigma = new double[Nx * Ny];
-            var buffer = new float[BlockPx * BlockPx];
-            for (int by = 0; by < Ny; by++)
-                for (int bx = 0; bx < Nx; bx++)
-                {
-                    int n = 0;
-                    for (int y = by * BlockPx; y < Math.Min(H, (by + 1) * BlockPx); y++)
-                        for (int x = bx * BlockPx; x < Math.Min(W, (bx + 1) * BlockPx); x++)
-                            buffer[n++] = Img[y * W + x];
-                    var values = buffer.AsSpan(0, n);
-                    values.Sort();
-                    double median = values[n / 2];
-                    for (int i = 0; i < n; i++) values[i] = Math.Abs(values[i] - (float)median);
-                    values.Sort();
-                    double mad = values[n / 2];
-                    Level[by * Nx + bx] = median;
-                    Sigma[by * Nx + bx] = Math.Max(1.4826 * mad, QuantizationNoise(median));
-                }
+            Background = new SkyBackground(Img, W, H, QuantizationNoise, BlockPx);
         }
 
         /// <summary>The noise left by the video's 8-bit steps, averaged over the frames: a floor under the measured noise.</summary>
@@ -162,98 +142,17 @@ public static class CameraSkyMeter
             return Math.Max(step / Math.Sqrt(12.0 * Frames), 1e-7);
         }
 
-        /// <summary>The sky's level at (x, y), blended between the blocks' centres.</summary>
-        public double LevelAt(double x, double y)
-        {
-            double gx = Math.Clamp(x / BlockPx - 0.5, 0, Nx - 1), gy = Math.Clamp(y / BlockPx - 0.5, 0, Ny - 1);
-            int x0 = Math.Min((int)gx, Nx - 2 < 0 ? 0 : Nx - 2), y0 = Math.Min((int)gy, Ny - 2 < 0 ? 0 : Ny - 2);
-            int x1 = Math.Min(x0 + 1, Nx - 1), y1 = Math.Min(y0 + 1, Ny - 1);
-            double fx = gx - x0, fy = gy - y0;
-            return (Level[y0 * Nx + x0] * (1 - fx) + Level[y0 * Nx + x1] * fx) * (1 - fy)
-                   + (Level[y1 * Nx + x0] * (1 - fx) + Level[y1 * Nx + x1] * fx) * fy;
-        }
+        public double LevelAt(double x, double y) => Background.LevelAt(x, y);
 
-        public double SigmaNear(int x, int y) => Sigma[Math.Min(y / BlockPx, Ny - 1) * Nx + Math.Min(x / BlockPx, Nx - 1)];
+        public double SigmaNear(int x, int y) => Background.SigmaNear(x, y);
 
         /// <summary>The sky's level over the middle of the picture (the median of the blocks there).</summary>
-        public double CentreBackground
-        {
-            get
-            {
-                var levels = new List<double>();
-                for (int by = 0; by < Ny; by++)
-                    for (int bx = 0; bx < Nx; bx++)
-                    {
-                        double cx = (bx + 0.5) * BlockPx, cy = (by + 0.5) * BlockPx;
-                        if (Math.Abs(cx - W / 2.0) <= W * 0.25 && Math.Abs(cy - H / 2.0) <= H * 0.25) levels.Add(Level[by * Nx + bx]);
-                    }
-                if (levels.Count == 0) levels.AddRange(Level);
-                levels.Sort();
-                return levels[levels.Count / 2];
-            }
-        }
+        public double CentreBackground => Background.CentreLevel;
 
         public double CentreBackgroundDn => Math.Round(Srgb.Encode(CentreBackground) * 255, 2);
 
         /// <summary>The spots standing out from the sky, brightest first: stars, and glare (lamps, the Moon) marked as such.</summary>
-        public List<Spot> FindSpots()
-        {
-            var spots = new List<Spot>();
-            for (int y = 4; y < H - 4; y++)
-                for (int x = 4; x < W - 4; x++)
-                {
-                    int i = y * W + x;
-                    float v = Img[i];
-                    int b = Math.Min(y / BlockPx, Ny - 1) * Nx + Math.Min(x / BlockPx, Nx - 1);
-                    double s = Sigma[b];
-                    if (v - Level[b] < DetectSigma * s) continue;
-                    if (!IsPeak(x, y, v)) continue;
-
-                    double bg = LevelAt(x, y), sum = 0, sx = 0, sy = 0;
-                    int above = 0, saturated = 0;
-                    for (int dy = -4; dy <= 4; dy++)
-                        for (int dx = -4; dx <= 4; dx++)
-                        {
-                            if (dx * dx + dy * dy > 16) continue;
-                            int j = (y + dy) * W + x + dx;
-                            double e = Img[j] - bg;
-                            if (e > 0) { sum += e; sx += e * dx; sy += e * dy; }
-                            if (e > 2.5 * s) above++;
-                            if (Sat[j] > SatLimit) saturated++;
-                        }
-                    // A single bright pixel is a hot pixel or noise, not a star (a star spreads over a few).
-                    if (sum <= 0 || (above <= 1 && saturated == 0)) continue;
-                    spots.Add(new Spot(x + sx / sum, y + sy / sum, sum, saturated, IsGlare(x, y, bg, s)));
-                }
-            spots.Sort((a, b) => b.Flux.CompareTo(a.Flux));
-            return spots.Count > MaxSpots ? spots.GetRange(0, MaxSpots) : spots;
-        }
-
-        private bool IsPeak(int x, int y, float v)
-        {
-            for (int dy = -3; dy <= 3; dy++)
-                for (int dx = -3; dx <= 3; dx++)
-                {
-                    if (dx == 0 && dy == 0) continue;
-                    float n = Img[(y + dy) * W + x + dx];
-                    if (n > v || (n == v && (dy < 0 || (dy == 0 && dx < 0)))) return false;
-                }
-            return true;
-        }
-
-        /// <summary>A big bright patch (a lamp, the Moon, a lit cloud) rather than a star.</summary>
-        private bool IsGlare(int x, int y, double bg, double s)
-        {
-            int lit = 0, saturated = 0;
-            for (int yy = Math.Max(0, y - 10); yy <= Math.Min(H - 1, y + 10); yy++)
-                for (int xx = Math.Max(0, x - 10); xx <= Math.Min(W - 1, x + 10); xx++)
-                {
-                    int j = yy * W + xx;
-                    if (Img[j] - bg > 3 * s) lit++;
-                    if (Sat[j] > SatLimit) saturated++;
-                }
-            return lit > 150 || saturated > 30;
-        }
+        public List<Spot> FindSpots() => StarSpots.Find(Img, Background, DetectSigma, Sat, SatLimit, MaxSpots);
     }
 
     // --- Recognising the stars --------------------------------------------------------------------
@@ -420,7 +319,7 @@ public static class CameraSkyMeter
             if (matches.Count >= 3)
             {
                 // Refit on this plane from the last round's pairs.
-                var fit = FitSimilarity(matches.Select(m => (P(m.Spot), basis.Project(catalog[m.Star].Dir, 0.05) ?? Complex.Zero)).ToList());
+                var fit = Similarity.Fit(matches.Select(m => (P(m.Spot), basis.Project(catalog[m.Star].Dir, 0.05) ?? Complex.Zero)).ToList());
                 (A, B) = fit;
             }
             var grid = new PointGrid(pts.Select(p => p.Z).ToList(), tolFraction * longSide * A.Magnitude);
@@ -439,7 +338,7 @@ public static class CameraSkyMeter
             // Recentre the plane on the picture's centre, so the next round's fit isn't bent by the projection.
             var centre = basis.Deproject(B);
             basis = Basis.At(centre);
-            var refit = FitSimilarity(matches.Select(m => (P(m.Spot), basis.Project(catalog[m.Star].Dir, 0.05) ?? Complex.Zero)).ToList());
+            var refit = Similarity.Fit(matches.Select(m => (P(m.Spot), basis.Project(catalog[m.Star].Dir, 0.05) ?? Complex.Zero)).ToList());
             (A, B) = refit;
         }
         double residual = Math.Sqrt(matches.Average(m =>
@@ -452,23 +351,6 @@ public static class CameraSkyMeter
         return new Solution(basis, A, B, matches, residual, score);
     }
 
-    /// <summary>The least-squares A, B with A·p + B ≈ z.</summary>
-    private static (Complex A, Complex B) FitSimilarity(List<(Complex P, Complex Z)> pairs)
-    {
-        Complex pm = Complex.Zero, zm = Complex.Zero;
-        foreach (var (p, z) in pairs) { pm += p; zm += z; }
-        pm /= pairs.Count; zm /= pairs.Count;
-        Complex num = Complex.Zero;
-        double den = 0;
-        foreach (var (p, z) in pairs)
-        {
-            num += (z - zm) * Complex.Conjugate(p - pm);
-            den += (p - pm).Magnitude * (p - pm).Magnitude;
-        }
-        var a = den > 0 ? num / den : Complex.One;
-        return (a, zm - a * pm);
-    }
-
     private static int LowerBound(double[] sorted, double value)
     {
         int lo = 0, hi = sorted.Length;
@@ -478,47 +360,6 @@ public static class CameraSkyMeter
             if (sorted[mid] < value) lo = mid + 1; else hi = mid;
         }
         return lo;
-    }
-
-    /// <summary>Points on a plane, bucketed for finding the nearest one quickly.</summary>
-    private sealed class PointGrid
-    {
-        private readonly List<Complex> _points;
-        private readonly double _cell;
-        private readonly Dictionary<(int, int), List<int>> _cells = new();
-
-        public PointGrid(List<Complex> points, double cell)
-        {
-            _points = points;
-            _cell = Math.Max(cell, 1e-9);
-            for (int i = 0; i < points.Count; i++)
-            {
-                var key = Key(points[i]);
-                if (!_cells.TryGetValue(key, out var list)) _cells[key] = list = [];
-                list.Add(i);
-            }
-        }
-
-        private (int, int) Key(Complex z) => ((int)Math.Floor(z.Real / _cell), (int)Math.Floor(z.Imaginary / _cell));
-
-        /// <summary>The nearest point within <paramref name="tol"/> of <paramref name="z"/>, or -1.</summary>
-        public int Nearest(Complex z, double tol)
-        {
-            var (kx, ky) = Key(z);
-            int reach = (int)Math.Ceiling(tol / _cell), best = -1;
-            double bestD = tol;
-            for (int dy = -reach; dy <= reach; dy++)
-                for (int dx = -reach; dx <= reach; dx++)
-                {
-                    if (!_cells.TryGetValue((kx + dx, ky + dy), out var list)) continue;
-                    foreach (int i in list)
-                    {
-                        double d = (_points[i] - z).Magnitude;
-                        if (d <= bestD) { bestD = d; best = i; }
-                    }
-                }
-            return best;
-        }
     }
 
     // --- Measuring ----------------------------------------------------------------------------------
@@ -615,28 +456,8 @@ public static class CameraSkyMeter
     }
 
     /// <summary>The stars' typical width (pixels, full width at half maximum), from the brighter unsaturated ones.</summary>
-    private static double MeasureFwhm(Picture pic, List<(Spot Spot, int Star)> matches)
-    {
-        var widths = new List<double>();
-        foreach (var (spot, _) in matches.Where(m => m.Spot.SaturatedPixels == 0).OrderByDescending(m => m.Spot.Flux).Take(15))
-        {
-            int x0 = (int)Math.Round(spot.X), y0 = (int)Math.Round(spot.Y);
-            if (x0 < 6 || y0 < 6 || x0 >= pic.W - 6 || y0 >= pic.H - 6) continue;
-            double bg = pic.LevelAt(x0, y0), sum = 0, m2 = 0;
-            for (int dy = -5; dy <= 5; dy++)
-                for (int dx = -5; dx <= 5; dx++)
-                {
-                    double ddx = x0 + dx - spot.X, ddy = y0 + dy - spot.Y, d2 = ddx * ddx + ddy * ddy;
-                    if (d2 > 25) continue;
-                    double e = pic.Img[(y0 + dy) * pic.W + x0 + dx] - bg;
-                    if (e <= 0) continue;
-                    sum += e;
-                    m2 += e * d2;
-                }
-            if (sum > 0) widths.Add(2.3548 * Math.Sqrt(m2 / sum / 2));
-        }
-        return widths.Count == 0 ? 3 : Math.Clamp(Median(widths), 1.2, 10);
-    }
+    private static double MeasureFwhm(Picture pic, List<(Spot Spot, int Star)> matches) =>
+        StarSpots.MedianFwhm(pic.Img, pic.Background, matches.Select(m => m.Spot)) is { } fwhm ? Math.Clamp(fwhm, 1.2, 10) : 3;
 
     /// <summary>A star's light within radius <paramref name="r"/>, less the sky from the ring between <paramref name="inner"/> and <paramref name="outer"/>.</summary>
     private static (double Flux, double Snr, int Saturated) Aperture(Picture pic, double x, double y, double r, double inner, double outer)
