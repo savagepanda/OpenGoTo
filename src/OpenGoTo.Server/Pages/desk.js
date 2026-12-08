@@ -985,7 +985,17 @@ const cosmos = new CosmosView({
   onSelect: id => /^(sat|ac):/.test(id) ? pickMover(id) : pickObject(id),
   onActive: on => { $("map").hidden = on || !opts.map; },
 });
-sky.onZoomOutPastWidest = () => { if (opts.cosmos) cosmos.enter(0); };
+// Scrolling out past the widest sky fills a bar; once full, the sky gives way to the Earth.
+let hintTimer = 0;
+sky.onZoomOutPastWidest = k => {
+  const hint = $("cosmosHint");
+  clearTimeout(hintTimer);
+  if (!opts.cosmos) return;
+  if (k >= 1) { hint.hidden = true; cosmos.enter(0); return; }
+  hint.hidden = false;
+  hint.querySelector("b").style.width = `${Math.round(k * 100)}%`;
+  hintTimer = setTimeout(() => { hint.hidden = true; }, 700); // the push starts over after a pause
+};
 
 const map = new MiniMap($("map"), $("mapCanvas"), {
   tileUrl: (z, x, y) => `api/desk/tiles/${z}/${x}/${y}?k=${encodeURIComponent(KEY)}`,

@@ -107,7 +107,7 @@ const LEVELS = [
   { id: "system", name: "Solar system", min: .02, max: 90, start: 3.2 },
   { id: "stars", name: "Stars", min: 1, max: 4000, start: 22 },
   { id: "galaxy", name: "Milky Way", min: .3, max: 700, start: 40 },     // thousand light-years
-  { id: "galaxies", name: "Galaxies", min: .03, max: 1200, start: 6 },   // million light-years
+  { id: "galaxies", name: "Galaxies", min: .15, max: 1200, start: 6 },   // million light-years
 ];
 /** Where a deep level's objects are: its frame (from the equator), where the beam starts, and its unit in light-years. */
 const DEEP = {
@@ -176,7 +176,7 @@ class CosmosView {
   setOptions(o) { this.opts = { ...o }; if (o.cosmos === false && this.active) this.exit(); this.dirty = true; }
 
   /** Opens a level (0 Earth, 1 solar system); `fromBelow` starts zoomed in, as if arriving from the level before. */
-  enter(level, fromBelow = true) {
+  enter(level, fromBelow = true, dist = 0) {
     if (!this.sky.site) return;
     const first = !this.active;
     if (!first) this.snapshot();
@@ -185,6 +185,7 @@ class CosmosView {
     this.cam.target = [0, 0, 0];
     this.cam.dist = fromBelow ? L.start : L.max * .7;
     this.startView();
+    if (dist) this.cam.dist = clamp(dist, L.min * 2, L.max * .9); // arriving from the level above at the same scale
     if (first) {
       this.canvas.hidden = false; this.crumbs.hidden = false;
       this.sky.covered = true;
@@ -766,19 +767,38 @@ class CosmosView {
 
   // --- the galaxies round ours -----------------------------------------------------------------------------
 
+  /** The Milky Way's model in the Galaxies level's frame (supergalactic, million light-years, the Sun at 0). */
+  milkyWayInGalaxies() {
+    if (this.mwSg) return this.mwSg;
+    const to = p => mul(rows(GAL_TO_SG, sub(p, SUN_GAL)), 1e-3);
+    const pts = this.galaxyModel().filter((_, i) => i % 2 === 0).map(s => ({ p: to(s.p), c: s.c }));
+    return this.mwSg = { pts, centre: to([0, 0, 0]) };
+  }
+
   drawGalaxiesLevel() {
     const ctx = this.ctx, cam = this.cam, sky = this.sky, info = { title: "Galaxies", lines: [] };
-    // The Milky Way: its disc, 100,000 light-years across, in its own plane.
-    const centre = cam.project([0, 0, 0]);
-    if (centre) {
-      const ring = [];
-      for (let i = 0; i < 48; i++) { const a = i / 48 * Math.PI * 2; ring.push(cam.project(rows(GAL_TO_SG, [Math.cos(a) * .05, Math.sin(a) * .05, 0]))); }
-      if (ring.every(Boolean)) {
-        ctx.fillStyle = "rgba(200,190,255,.35)"; ctx.beginPath();
-        ring.forEach((q, i) => i ? ctx.lineTo(q[0], q[1]) : ctx.moveTo(q[0], q[1])); ctx.closePath(); ctx.fill();
+    // The Milky Way: its disc, 100,000 light-years across, in its own plane, round its centre 26,700
+    // light-years from the Sun. Near, the Milky Way level's model of its arms; far, a plain disc.
+    const mw = this.milkyWayInGalaxies(), centre = cam.project([0, 0, 0]);
+    const ring = [];
+    for (let i = 0; i < 48; i++) { const a = i / 48 * Math.PI * 2; ring.push(cam.project(add(mw.centre, rows(GAL_TO_SG, [Math.cos(a) * .05, Math.sin(a) * .05, 0])))); }
+    const xs = ring.filter(Boolean).map(q => q[0]), ys = ring.filter(Boolean).map(q => q[1]);
+    const wide = xs.length ? Math.max(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys)) : 0;
+    if (wide > 80 || !ring.every(Boolean)) {
+      ctx.save(); ctx.globalCompositeOperation = "lighter";
+      for (const s of mw.pts) {
+        const q = cam.project(s.p);
+        if (!q || q[0] < 0 || q[1] < 0 || q[0] > this.w || q[1] > this.h) continue;
+        ctx.fillStyle = s.c; ctx.fillRect(q[0] - .8, q[1] - .8, 1.6, 1.6);
       }
+      ctx.restore();
+    } else {
+      ctx.fillStyle = "rgba(200,190,255,.35)"; ctx.beginPath();
+      ring.forEach((q, i) => i ? ctx.lineTo(q[0], q[1]) : ctx.moveTo(q[0], q[1])); ctx.closePath(); ctx.fill();
+    }
+    if (centre) {
       ctx.fillStyle = "rgb(255,236,190)"; ctx.beginPath(); ctx.arc(centre[0], centre[1], 2.5, 0, Math.PI * 2); ctx.fill();
-      this.labels.push({ text: "The Milky Way (you)", x: centre[0], y: centre[1], offset: 6, color: "rgb(255,220,140)", size: 12, priority: 100 });
+      this.labels.push({ text: wide > 80 ? "The Sun (and you)" : "The Milky Way (you)", x: centre[0], y: centre[1], offset: 6, color: "rgb(255,220,140)", size: 12, priority: 100 });
     }
     const b = this.beam(), t = b && this.target(b);
     this.drawPlaced("galaxies", t, o => o.kind === "Galaxy");
@@ -1003,7 +1023,13 @@ class CosmosView {
       const L = LEVELS[this.level], out = e.deltaY > 0;
       const d = this.cam.dist * (out ? 1.15 : 1 / 1.15);
       if (out && d > L.max) { if (this.level + 1 < LEVELS.length) this.enter(this.level + 1, true); return; }
-      if (!out && d < L.min) { if (this.level > 0) this.enter(this.level - 1, false); else this.exit(); return; }
+      if (!out && d < L.min) {
+        if (this.level <= 0) { this.exit(); return; }
+        // Between the deep levels, keep the scale: the same distance in the next level's units.
+        const now = DEEP[L.id], next = DEEP[LEVELS[this.level - 1].id];
+        this.enter(this.level - 1, false, now && next ? d * now.unit / next.unit : 0);
+        return;
+      }
       this.cam.dist = d;
       this.dirty = true;
     }, { passive: false });

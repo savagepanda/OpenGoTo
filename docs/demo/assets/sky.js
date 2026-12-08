@@ -119,6 +119,8 @@ const C = {
 const bodyColors = { Sun: [255, 230, 120], Moon: [235, 230, 215], Mercury: [190, 175, 160], Venus: [255, 245, 210], Mars: [255, 120, 80],
   Jupiter: [240, 215, 170], Saturn: [235, 210, 140], Uranus: [160, 230, 235], Neptune: [130, 160, 255] };
 const FONT = '"Segoe UI", -apple-system, Roboto, sans-serif';
+/** How much scrolling out past the widest view leaves the field for space: about four notches of a mouse wheel. */
+const PUSH_OUT = 400;
 /** Colours for the other telescopes at a star party (each keeps its colour for everyone, as far as they go round). */
 const OTHER_COLORS = [[90, 200, 255], [240, 120, 220], [170, 235, 90], [255, 225, 80], [160, 150, 255], [255, 130, 120], [90, 235, 200], [255, 175, 90]];
 const hashId = id => { let h = 2166136261; for (const ch of id) h = Math.imul(h ^ ch.charCodeAt(0), 16777619); return h >>> 0; };
@@ -1318,8 +1320,17 @@ class SkyView {
       const zoomIn = e.deltaY < 0;
       if (e.ctrlKey) this.distance = clamp(this.distance * (zoomIn ? 1 / 1.15 : 1.15), 1.5, 15);
       else {
-        // Already as wide as it goes: zoom out into space (cosmos.js), if that is turned on.
-        if (!zoomIn && this.fov >= 120 && this.onZoomOutPastWidest) { this.onZoomOutPastWidest(); return; }
+        // Already as wide as it goes: keep scrolling out, a few notches' worth, to zoom out into space
+        // (cosmos.js), so one turn too many doesn't leave the field. A pause or zooming in starts over.
+        if (!zoomIn && this.fov >= 120 && this.onZoomOutPastWidest) {
+          const step = Math.min(Math.abs(e.deltaY) * (e.deltaMode === 1 ? 33 : e.deltaMode === 2 ? 800 : 1), 150);
+          const push = performance.now() - (this.pushAt || 0) < 700 ? (this.push || 0) + step : step;
+          this.pushAt = performance.now();
+          this.push = push >= PUSH_OUT ? 0 : push;
+          this.onZoomOutPastWidest(Math.min(push / PUSH_OUT, 1));
+          return;
+        }
+        this.push = 0;
         const fov = clamp(this.fov * (zoomIn ? 1 / 1.2 : 1.2), 1, 120);
         if (zoomIn && !this.opts.follow) { // zoom towards the cursor
           const p = pos(e), target = altAz(fromScene(this.cam.unproject(p[0], p[1]))), t = 1 - fov / this.fov;
