@@ -52,7 +52,7 @@ const MOON_KM = 1737.4;
 const COLORS = {
   scope: "rgb(255,159,67)", scopeSlewing: "rgb(255,205,100)", sel: "rgb(80,230,140)", hud: "rgb(200,210,225)", hudBg: "rgba(10,14,22,.75)",
   orbit: "rgba(120,150,200,.45)", satOrbit: "rgba(120,170,230,.16)", sat: "rgb(170,200,255)", grid: "rgba(150,190,230,.16)",
-  ocean: "rgb(38,86,128)", night: "rgba(4,8,18,.82)", label: "rgb(210,215,225)", dim: "rgb(140,150,170)",
+  horizon: "90,210,150", ocean: "rgb(38,86,128)", night: "rgba(4,8,18,.82)", label: "rgb(210,215,225)", dim: "rgb(140,150,170)",
 };
 const FONT = '"Segoe UI", -apple-system, Roboto, sans-serif';
 
@@ -352,10 +352,13 @@ class CosmosView {
     ctx.fillStyle = "#02040a"; ctx.fillRect(0, 0, w, h);
     cam.update(w, h);
     this.hits = []; this.labels = [];
+    this.hzM = this.sky.site ? M.eqToHz(this.sky.site.latitudeDeg, this.sky.site.longitudeDeg, ms) : null;
     const level = LEVELS[this.level].id, frameM = level === "earth" ? null : EQ_TO_ECL;
     if (level === "earth" || level === "system") this.drawStars(frameM);
     const info = level === "earth" ? this.drawEarthLevel(ms) : level === "system" ? this.drawSystemLevel(ms)
       : level === "stars" ? this.drawStarsLevel() : level === "galaxy" ? this.drawGalaxyLevel() : this.drawGalaxiesLevel();
+    if (level === "system" && this.system) this.drawHorizon(EQ_TO_ECL, this.system.earth, info);
+    else if (DEEP[level]) this.drawHorizon(DEEP[level].m, DEEP[level].origin, info);
     this.drawLabels();
     this.drawHud(info);
     if (this.fade) {
@@ -542,10 +545,13 @@ class CosmosView {
     for (const o of list) {
       const r = this.shown(o.p, o.r, minPx[o.name] || 3.5), c = o.name === "Earth" ? earthColor : colors[o.name] || [200, 200, 200];
       let s;
+      const fromEarth = o.name === "Earth" ? null : (this.sky.body && this.sky.body(o.name) || {}).v, up = !fromEarth || this.isUp(fromEarth);
+      if (!up) { ctx.save(); ctx.globalAlpha *= .35; }
       if (o.name === "Sun") s = drawSun(ctx, cam, o.p, r);
       else s = drawSphere(ctx, cam, o.p, r, unit(mul(o.p, -1)), `rgb(${c.join(",")})`, "rgba(6,8,14,.9)");
+      if (!up) ctx.restore();
       if (!s) continue;
-      this.hit(s, { id: o.name, name: o.label }, o.name === "Earth" ? 60 : o.name === "Sun" ? 70 : 40, o.label, o.name === "Earth" ? "rgb(140,190,255)" : COLORS.label);
+      this.hit(s, { id: o.name, name: o.label }, o.name === "Earth" ? 60 : o.name === "Sun" ? 70 : 40 - (up ? 0 : 10), o.label, o.name === "Earth" ? "rgb(140,190,255)" : up ? COLORS.label : COLORS.dim);
     }
 
     // The beam from the Earth.
@@ -686,7 +692,8 @@ class CosmosView {
       if (!keep(o)) continue;
       const q = cam.project(this.place(id, o));
       if (!q || q[0] < -40 || q[1] < -40 || q[0] > this.w + 40 || q[1] > this.h + 40) continue;
-      const c = KIND_COLORS[o.kind] || [200, 200, 210], mine = t && t.id === o.id, isSel = sel && sel.id === o.id;
+      const c = KIND_COLORS[o.kind] || [200, 200, 210], mine = t && t.id === o.id, isSel = sel && sel.id === o.id, up = this.isUp(o.v);
+      if (!up) { ctx.save(); ctx.globalAlpha *= .28; }
       let r = o.messier ? 2.2 : 1.6;
       if (o.kind === "Galaxy" && o.sizeArcmin > 0) {
         const px = o.distLy * Math.tan(o.sizeArcmin / 120 * D2R) / f.unit * cam.f / q[2];
@@ -699,9 +706,10 @@ class CosmosView {
       }
       ctx.fillStyle = `rgb(${c.join(",")})`; ctx.beginPath(); ctx.arc(q[0], q[1], r, 0, Math.PI * 2); ctx.fill();
       if (isSel && !mine) { ctx.strokeStyle = COLORS.sel; ctx.lineWidth = 1.2; ctx.beginPath(); ctx.arc(q[0], q[1], r + 4, 0, Math.PI * 2); ctx.stroke(); }
+      if (!up) ctx.restore();
       this.hits.push({ x: q[0], y: q[1], r: Math.max(5, r), id: o.id, name: o.name });
-      if (!mine) this.labels.push({ text: isSel ? `${o.messier || o.name} · ${lyText(o.distLy)}` : o.messier || o.name, x: q[0], y: q[1], offset: r + 4,
-        color: isSel ? COLORS.sel : COLORS.dim, size: isSel ? 12 : 10.5, priority: isSel ? 90 : (o.messier ? 30 : 20) - (o.mag ?? 12) });
+      if (!mine) this.labels.push({ text: isSel ? `${o.messier || o.name} · ${lyText(o.distLy)}${up ? "" : " (below the horizon)"}` : o.messier || o.name, x: q[0], y: q[1], offset: r + 4,
+        color: isSel ? COLORS.sel : up ? COLORS.dim : "rgba(140,150,170,.45)", size: isSel ? 12 : 10.5, priority: isSel ? 90 : (o.messier ? 30 : 20) - (o.mag ?? 12) - (up ? 0 : 15) });
     }
   }
 
@@ -854,7 +862,7 @@ class CosmosView {
     drawn.sort((a, b) => b.mag - a.mag);
     const sel = sky.selected;
     for (const d of drawn) {
-      const r = clamp(2.1 - .3 * d.mag, .6, 4.5), a = clamp(1.15 - d.mag * .11, .3, 1);
+      const up = this.isUp(d.s.o.v), r = clamp(2.1 - .3 * d.mag, .6, 4.5), a = clamp(1.15 - d.mag * .11, .3, 1) * (up ? 1 : .28);
       ctx.fillStyle = `rgba(${d.s.rgb.join(",")},${a})`;
       ctx.beginPath(); ctx.arc(d.q[0], d.q[1], r, 0, Math.PI * 2); ctx.fill();
       const o = d.s.o, mine = target && target.id === o.id, isSel = sel && sel.id === o.id, field = inField.has(o.id);
@@ -863,8 +871,8 @@ class CosmosView {
       this.hits.push({ x: d.q[0], y: d.q[1], r: Math.max(4, r), id: o.id, name: o.name });
       const figure = litIds.has(o.id), named = o.starName || mine || isSel || field || figure;
       if (named && (d.mag < 2.6 || mine || isSel || field || figure)) {
-        const text = mine || isSel || field || figure ? `${o.name} · ${lyText(o.distLy)}` : o.name;
-        this.labels.push({ text, x: d.q[0], y: d.q[1], offset: r + 4, color: mine || field ? COLORS.scope : isSel ? COLORS.sel : COLORS.label,
+        const text = mine || isSel || field || figure ? `${o.name} · ${lyText(o.distLy)}${isSel && !up ? " (below the horizon)" : ""}` : o.name;
+        this.labels.push({ text, x: d.q[0], y: d.q[1], offset: r + 4, color: mine || field ? COLORS.scope : isSel ? COLORS.sel : up ? COLORS.label : COLORS.dim,
           size: mine || isSel ? 12 : 11, priority: mine ? 95 : isSel ? 90 : field ? 80 : figure ? 60 - d.mag : 40 - d.mag });
       }
     }
@@ -895,6 +903,61 @@ class CosmosView {
     const name = b.on ? b.on.name : null, o = b.on && this.sky.byId && this.sky.byId.get(b.on.id);
     if (o && o.distLy > 0) return `Telescope on ${name}, ${lyText(o.distLy)} away: far beyond this view, along the beam`;
     return name ? `Telescope on ${name}: far beyond this view, along the beam` : "Telescope pointing out among the stars";
+  }
+
+  // --- the horizon ---------------------------------------------------------------------------------------
+
+  /** The skyline's altitude at an azimuth (View ▸ Skyline, if one is set), else the horizon's 0°. */
+  skylineAt(az) {
+    const hz = this.opts.skyline !== false && this.sky.horizon;
+    if (!hz) return 0;
+    az = ((az % 360) + 360) % 360;
+    const i = Math.floor(az) % 360, j = (i + 1) % 360, t = az - Math.floor(az), a = hz[i], b = hz[j];
+    return Math.max(0, a != null && b != null ? a + (b - a) * t : a ?? b ?? 0);
+  }
+  /** Whether a direction among the stars is above the site's horizon (and skyline) at the time shown: what the telescope can reach. */
+  isUp(v) {
+    if (!this.hzM || this.opts.horizonDome === false) return true;
+    const h = M.apply(this.hzM, v), alt = Math.asin(clamp(h[2], -1, 1)) / D2R;
+    return alt > this.skylineAt(Math.atan2(h[0], h[1]) / D2R);
+  }
+  /**
+   * The sky above the site's horizon at the time shown, as a dome over `apex` (the Earth, or the Sun when
+   * the Earth is too close to it to tell apart): its rim follows the horizon or the skyline, with the
+   * compass points on it and the zenith above. Everything inside it, out to any distance, is up.
+   */
+  drawHorizon(frameM, apex, info) {
+    if (!this.hzM || this.opts.horizonDome === false) return;
+    const ctx = this.ctx, cam = this.cam, c = COLORS.horizon;
+    const R = len(sub(cam.pos, apex)) * (frameM === EQ_TO_ECL ? .2 : .3); // smaller among the planets, which crowd round it
+    const at = (alt, az) => { const e = M.applyT(this.hzM, M.hzVector(alt, az)); return add(apex, mul(frameM ? rows(frameM, e) : e, R)); };
+    const rim = [];
+    for (let az = 0; az <= 360; az += 4) rim.push(at(this.skylineAt(az), az));
+    ctx.save();
+    // Stacked rings, the rim and then every 15° up, shaded so that the dome brightens towards the zenith.
+    const ring = k => Array.from({ length: 91 }, (_, i) => { const az = i * 4, lo = this.skylineAt(az); return at(lo + (90 - lo) * k, az); });
+    for (let k = 0; k < 1; k += 1 / 6) {
+      const qs = ring(k).map(p => cam.project(p));
+      if (qs.some(q => !q)) continue;
+      ctx.fillStyle = `rgba(${c},.045)`; ctx.beginPath();
+      qs.forEach((q, i) => i ? ctx.lineTo(q[0], q[1]) : ctx.moveTo(q[0], q[1])); ctx.closePath(); ctx.fill();
+    }
+    ctx.lineWidth = 1;
+    ctx.strokeStyle = `rgba(${c},.24)`;
+    for (const k of [1 / 3, 2 / 3]) this.polyline(ring(k), () => true);
+    for (let az = 0; az < 360; az += 30) this.polyline(Array.from({ length: 31 }, (_, i) => at(this.skylineAt(az) + (90 - this.skylineAt(az)) * i / 30, az)), () => true);
+    ctx.strokeStyle = `rgba(${c},.6)`; ctx.lineWidth = 1.4;
+    this.polyline(rim, () => true);
+    ctx.setLineDash([3, 4]); ctx.strokeStyle = `rgba(${c},.5)`;
+    this.polyline([apex, at(90, 0)], () => true);
+    ctx.restore();
+    for (const [name, az] of [["N", 0], ["E", 90], ["S", 180], ["W", 270]]) {
+      const q = cam.project(at(this.skylineAt(az), az));
+      if (q) this.labels.push({ text: name, x: q[0], y: q[1], offset: 3, color: `rgb(${c})`, size: 11, priority: 75 });
+    }
+    const z = cam.project(at(90, 0));
+    if (z) this.labels.push({ text: "Your zenith", x: z[0], y: z[1], offset: 4, color: `rgb(${c})`, size: 11, priority: 74 });
+    info.lines.push(`Green dome: your sky ${this.sky.horizon && this.opts.skyline !== false ? "above your skyline" : "above the horizon"} at the time shown; what is outside it is below the horizon and dimmed`);
   }
 
   // --- drawing helpers ----------------------------------------------------------------------------------
