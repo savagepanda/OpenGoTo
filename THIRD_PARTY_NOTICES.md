@@ -14,6 +14,10 @@ Star rows come from the Yale Bright Star Catalogue, 5th revised edition (Hofflei
 
 The constellation of each star without a Bayer letter or Flamsteed number was looked up in the IAU constellation boundaries of Roman (1987), *Identification of a constellation from a position* (PASP 99, 695), via VizieR catalogue VI/42. Only the resulting constellation abbreviations are included.
 
+### Abell planetary nebulae and Sharpless HII regions: `catalog.csv`
+
+The Abell planetary nebulae (positions, names, cross-identifications and optical diameters) come from the Strasbourg-ESO Catalogue of Galactic Planetary Nebulae (Acker, Ochsenbein, Stenholm, Tylenda, Marcout & Schohn 1992), via VizieR catalogue V/84. The Sharpless HII regions (positions and diameters) come from Sharpless (1959), *A Catalogue of H II Regions* (ApJS 4, 257), via VizieR catalogue VII/20. Both are freely distributed by the CDS.
+
 ### World Atlas of Artificial Night Sky Brightness: `src/OpenGoTo.Core/Data/skyglow.bin`
 
 How much artificial light brightens the sky at each place comes from the World Atlas of Artificial Night Sky Brightness, licensed under [CC BY-NC 4.0](https://creativecommons.org/licenses/by-nc/4.0/). It was changed from the original: `tools/build_skyglow.py` averaged the 30-arcsecond map into 2-arcminute cells, kept the original 30-arcsecond cells only in and around towns and cities (where the sky changes faster than 2-arcminute cells show), and stored each cell to about 0.05 magnitudes. **This derived data is under CC BY-NC 4.0, not MIT: it may not be used for commercial purposes.** To use OpenGoTo commercially, remove the file (the app then assumes a suburban sky unless one is set by hand) or get permission from the atlas's authors. Its citations, which the licence asks be kept:

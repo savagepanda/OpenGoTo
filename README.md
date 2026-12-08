@@ -53,7 +53,7 @@ OpenGoTo is a server for Windows, **Linux (including a Raspberry Pi)** and **mac
 
 The page is the Sky view, always visible. A header bar holds the connection (its drop-down has the telescope connection and the phone remote), search, **Tonight**, **Alignment**, a **View** menu (what the sky shows, following the telescope, reset zoom), the time slider, **Night** mode and a ☰ menu for **Weather**, **Settings** and **Log**. Those pages open in a panel on the right, beside the sky (drag its edge to resize; open the same page again or press ✕ to close). The telescope panel on the left (position, tracking, alignment, the slew pad) folds away with its chevron. Picking an object in search, Tonight or Alignment turns the sky to it, and its details, GoTo and Align appear in a card at the top right of the sky.
 
-- **Search**: search about 21,800 objects: all Messier, NGC, IC and Caldwell objects, the 8,400 stars you can see with the naked eye (down to magnitude 6.5), the planets and the Moon. Search by name or designation (`M 31`, `NGC 7000`, `C 14`, `Vega`, `Ring Nebula`, `Saturn`).
+- **Search**: search about 22,100 objects: all Messier, NGC, IC and Caldwell objects, the Abell planetary nebulae, the Sharpless HII regions, the 8,400 stars you can see with the naked eye (down to magnitude 6.5), the planets and the Moon. Search by name or designation (`M 31`, `NGC 7000`, `C 14`, `Abell 39`, `Sh2-155`, `Vega`, `Ring Nebula`, `Saturn`).
 - **Tonight**: lists what is above your altitude limit right now, with magnitude, direction, rising or setting, when each object is highest, and how long it stays up. With **What my sky shows** (on by default) it lists what your telescope should show under your sky, easiest first, each rated **Easy**, **Good** or **Challenging**: the light pollution where you are (from the World Atlas of Artificial Night Sky Brightness, built in), the Moon and twilight at each object's place in the sky, the air it is seen through, its surface brightness and your telescope's aperture. Set your own sky as a Bortle class or Sky Quality Meter reading in Settings, or measure it from the phone, by counting stars or with its camera (experimental).
 - **Sky view**: a 3D planetarium. You stand in a field behind a model of the telescope, which turns to where the mount points and shines a beam into the sky. The sky shows stars, planets, the Moon, Messier/NGC objects and the constellation figures with their names, and a dashed green line leads from the telescope to the selected object. Drag to look around, use the wheel to zoom, and click an object to select it. Right-click an object to slew to it, or to align (sync) on it once it is centred in the eyepiece; right-click empty sky to slew there. A time slider shows the sky up to 12 hours ahead or back. A small map in the corner shows where you are, with a cone in the direction the telescope points and a line towards the selected object (map tiles © OpenStreetMap contributors, kept on disk for use in the field; downloads can be turned off in Settings). Drag the map to move around and use the wheel to zoom; to correct your location, drag the blue dot (or double-click) to the exact spot, use the map's size button (it steps through small, large and very small, and is remembered) to make it large for precision, and press Set location.
 - **Weather**: an hourly forecast from [Open-Meteo](https://open-meteo.com) (free, no account) for your location: cloud cover by layer, precipitation, temperature and dew point, humidity, wind and visibility, with an observing rating per hour and the best dark window in the next 24 hours. The Sky view draws the forecast clouds (low, mid and high decks, drifting with the wind), rain, snow and fog for the time on its slider, and dims the stars for haze and thin cloud. The clouds show how much of the sky is covered, not where real clouds are. Turn the download off in Settings; the location is sent rounded to about 1 km.
@@ -345,10 +345,34 @@ curl.exe -g -L -o data/raw/constbounds/vi42.tsv "https://vizier.cfa.harvard.edu/
 ```
 
 ```powershell
+mkdir data/raw/abell
+```
+
+```powershell
+curl.exe -g -L -o data/raw/abell/v84_main.tsv "https://vizier.cfa.harvard.edu/viz-bin/asu-tsv?-source=V/84/main&-out=_RAJ2000,_DEJ2000,PNG,Name,Disc,Idents&-out.max=unlimited"
+```
+
+```powershell
+curl.exe -g -L -o data/raw/abell/v84_pospn.tsv "https://vizier.cfa.harvard.edu/viz-bin/asu-tsv?-source=V/84/pospn&-out.all&-out.add=_RAJ2000,_DEJ2000&-out.max=unlimited"
+```
+
+```powershell
+curl.exe -g -L -o data/raw/abell/v84_diam.tsv "https://vizier.cfa.harvard.edu/viz-bin/asu-tsv?-source=V/84/diam&-out.all&-out.max=unlimited"
+```
+
+```powershell
+mkdir data/raw/sharpless
+```
+
+```powershell
+curl.exe -g -L -o data/raw/sharpless/vii20.tsv "https://vizier.cfa.harvard.edu/viz-bin/asu-tsv?-source=VII/20&-out.all&-out.add=_RAJ2000,_DEJ2000&-out.max=unlimited"
+```
+
+```powershell
 python -I tools/build_catalog.py
 ```
 
-The constellation boundaries give a constellation to the stars that have no Bayer letter or Flamsteed number.
+The constellation boundaries give a constellation to the stars that have no Bayer letter or Flamsteed number, and to the Abell and Sharpless objects. A Sharpless region or Abell nebula that is an NGC/IC object becomes another name for it (`Sh2-281` is M 42); `SHARPLESS_SAME` in the script lists those pairs.
 
 ### Rebuilding the constellation figures
 
@@ -409,6 +433,8 @@ It uses an empty data folder, so none of your own settings or location are recor
 - Deep-sky objects: [OpenNGC](https://github.com/mattiaverga/OpenNGC) by Mattia Verga, CC-BY-SA-4.0.
 - Stars: Yale Bright Star Catalogue, 5th revised edition (Hoffleit & Warren 1991), via VizieR (V/50).
 - Constellation boundaries: Roman (1987), *Identification of a constellation from a position*, via VizieR (VI/42).
+- Abell planetary nebulae: positions, names and sizes from the Strasbourg-ESO Catalogue of Galactic Planetary Nebulae (Acker et al. 1992), via VizieR (V/84).
+- Sharpless HII regions: Sharpless (1959), *A Catalogue of H II Regions*, via VizieR (VII/20).
 - Constellation figures and names: [d3-celestial](https://github.com/ofrohn/d3-celestial) by Olaf Frohn, BSD-3-Clause (Copyright (c) 2015, Olaf Frohn).
 - Sun, Moon and planets: Paul Schlyter, *How to compute planetary positions*, accurate to about 1–2′.
 - Light pollution: the World Atlas of Artificial Night Sky Brightness (Falchi et al. 2016, [doi:10.5880/GFZ.1.4.2016.001](https://doi.org/10.5880/GFZ.1.4.2016.001), [Science Advances](https://doi.org/10.1126/sciadv.1600377)), CC BY-NC 4.0: the map in the app may not be used commercially (see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)).

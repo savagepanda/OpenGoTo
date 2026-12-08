@@ -6,7 +6,8 @@ namespace OpenGoTo.Core.Catalog;
 
 /// <summary>
 /// All selectable objects: solar-system bodies, the naked-eye stars (Yale BSC, V &lt;= 6.5) and
-/// deep-sky objects (OpenNGC, including all Messier and Caldwell objects).
+/// deep-sky objects (OpenNGC, including all Messier and Caldwell objects; the Abell planetary nebulae and the
+/// Sharpless HII regions).
 /// </summary>
 public sealed class ObjectCatalog
 {

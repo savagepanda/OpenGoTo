@@ -27,8 +27,12 @@ public sealed record InfoQuery(
             new(obj.Id, InfoSubject.Star, obj.Name, InfoTitles.ForStar(obj), SimbadId: obj.Id, Kind: obj.Kind),
         ObjectKind.Planet or ObjectKind.Moon or ObjectKind.Sun =>
             new(obj.Id, InfoSubject.SolarSystem, obj.Name, InfoTitles.ForSolarSystem(obj.Name), Kind: obj.Kind),
-        _ => new(obj.Id, InfoSubject.DeepSky, obj.Name, InfoTitles.ForDeepSky(obj), SimbadId: obj.Id, Kind: obj.Kind),
+        _ => new(obj.Id, InfoSubject.DeepSky, obj.Name, InfoTitles.ForDeepSky(obj), SimbadId: SimbadIdOf(obj), Kind: obj.Kind),
     };
+
+    /// <summary>SIMBAD reads "Abell 39" as the galaxy cluster ACO 39: the planetary nebula is "PN A66 39".</summary>
+    private static string SimbadIdOf(CelestialObject obj) =>
+        obj.Id.StartsWith("Abell ", StringComparison.Ordinal) ? "PN A66 " + obj.Id[6..] : obj.Id;
 
     /// <summary>A satellite by its catalogue number and the name in its element set.</summary>
     public static InfoQuery ForSatellite(int norad, string name) =>
@@ -290,7 +294,7 @@ public static partial class InfoTitles
     [GeneratedRegex(@"\d{2,}")] private static partial Regex NumberRegex();
     // "737NG" → "737", "PA-28-140" → "PA-28".
     [GeneratedRegex(@"^[A-Z]*-?\d+")] private static partial Regex CoreDesignationRegex();
-    [GeneratedRegex(@"^(M|NGC|IC|C|Cr|Mel|Tr|Sh2|UGC|PGC|LBN|LDN|B|vdB|Abell|Stock|Harvard|Ced|ESO)\s*-?\d")] private static partial Regex CatalogNumberRegex();
+    [GeneratedRegex(@"^(?:(M|NGC|IC|C|Cr|Mel|Tr|Sh2|UGC|PGC|LBN|LDN|B|vdB|Abell|Stock|Harvard|Ced|ESO)\s*-?\d|PN )")] private static partial Regex CatalogNumberRegex();
 }
 
 /// <summary>Plain words for what SIMBAD says about a star or deep-sky object.</summary>

@@ -42,6 +42,14 @@ public class ObjectInfoTests
     }
 
     [Fact]
+    public void AbellPlanetaryNebulaIsNotTakenForTheGalaxyCluster()
+    {
+        var q = For("Abell 39");
+        Assert.Equal("PN A66 39", q.SimbadId); // SIMBAD's "Abell 39" is the galaxy cluster ACO 39
+        Assert.Equal(["Abell 39"], q.Titles);
+    }
+
+    [Fact]
     public void MessierObjectTriesMessierThenNgcThenName()
     {
         var q = For("M 42");

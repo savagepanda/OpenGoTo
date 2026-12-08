@@ -31,6 +31,15 @@ public class CatalogTests
     [InlineData("zeta UMa", "HR 5054")]
     [InlineData("Mizar B", "HR 5055")]
     [InlineData("80 UMa", "HR 5062")]
+    [InlineData("Abell 39", "Abell 39")]
+    [InlineData("PN A66 39", "Abell 39")]
+    [InlineData("Medusa Nebula", "Abell 21")]
+    [InlineData("Sh2-274", "Abell 21")]
+    [InlineData("Abell 37", "IC 972")]
+    [InlineData("Sh2-281", "M 42")]
+    [InlineData("sh2 155", "C 9")]
+    [InlineData("Sh2-1", "Sh2-1")]
+    [InlineData("Barnard's Loop", "Sh2-276")]
     public void Find(string query, string expectedId)
     {
         Assert.Equal(expectedId, Catalog.Find(query)?.Id);
@@ -41,6 +50,19 @@ public class CatalogTests
     {
         for (int i = 1; i <= 109; i++)
             Assert.NotNull(Catalog.Find($"C {i}"));
+    }
+
+    [Fact]
+    public void ContainsTheAbellPlanetaryNebulaeAndTheSharplessRegions()
+    {
+        // Abell's 86 less the five found not to be planetary nebulae.
+        int[] notPn = [11, 17, 32, 76, 85];
+        for (int i = 1; i <= 86; i++)
+            Assert.Equal(!notPn.Contains(i), Catalog.Find($"Abell {i}") is { Kind: ObjectKind.PlanetaryNebula });
+        for (int i = 1; i <= 313; i++)
+            Assert.NotNull(Catalog.Find($"Sh2-{i}"));
+        // A region that is an NGC object is that object, not a second entry.
+        Assert.Null(Catalog.Objects.FirstOrDefault(o => o.Id == "Sh2-117"));
     }
 
     [Fact]

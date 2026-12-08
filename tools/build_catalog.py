@@ -4,6 +4,10 @@ Inputs (data/raw):
   NGC.csv, addendum.csv       - OpenNGC (https://github.com/mattiaverga/OpenNGC), CC-BY-SA-4.0
   bsc_full/bsc5_full.tsv      - Yale Bright Star Catalogue 5th ed. (VizieR V/50), to magnitude 6.6
   constbounds/vi42.tsv        - IAU constellation boundaries (Roman 1987, VizieR VI/42)
+  abell/v84_main.tsv, v84_pospn.tsv, v84_diam.tsv
+                              - Strasbourg-ESO Catalogue of Galactic Planetary Nebulae (Acker et al. 1992,
+                                VizieR V/84): positions, names and diameters, for the Abell PNe
+  sharpless/vii20.tsv         - Sharpless (1959) catalogue of HII regions (VizieR VII/20)
 
 Output columns (semicolon separated, J2000 coordinates):
   Id;Name;Kind;RaHours;DecDeg;Mag;Const;Aliases;SizeArcmin
@@ -13,6 +17,8 @@ major axis (OpenNGC MajAx), empty when unknown and for stars.
 Stars: every BSC star down to magnitude 6.5 (the naked-eye limit under a dark sky). Their
 constellation comes from the Bayer or Flamsteed name, or for the stars that have neither, from the
 IAU boundaries. Deep-sky objects get their Caldwell number (OpenNGC Identifiers) as an alias.
+The Abell planetary nebulae and the Sharpless HII regions are added as "Abell 39" and "Sh2-155", or as aliases
+of the NGC/IC object they are the same as.
 
 Run:  python -I tools/build_catalog.py
 """
@@ -31,6 +37,31 @@ OUT = ROOT / "src" / "OpenGoTo.Core" / "Data" / "catalog.csv"
 STAR_MAG_LIMIT = 6.5
 BSC = RAW / "bsc_full" / "bsc5_full.tsv"
 BOUNDARIES = RAW / "constbounds" / "vi42.tsv"
+PN_DIR = RAW / "abell"
+SHARPLESS = RAW / "sharpless" / "vii20.tsv"
+
+ABELL_NAMES = {21: "Medusa Nebula"}
+
+# Sharpless regions known by a name and not the same as an NGC/IC object.
+SHARPLESS_NAMES = {
+    101: "Tulip Nebula", 129: "Flying Bat Nebula", 240: "Spaghetti Nebula", 264: "Lambda Orionis Ring",
+    276: "Barnard's Loop", 308: "Dolphin Head Nebula",
+}
+# Sharpless listed every HII region it saw; Simeis 147 is the remains of a supernova.
+SHARPLESS_KINDS = {240: "SupernovaRemnant"}
+
+# Sharpless regions that are the same as an NGC/IC object, which gets "Sh2-n" as an alias instead of a second
+# entry. Only the usual identifications; a big region with several NGC objects in it and no clear match keeps
+# its own entry (Sh2-185 around IC 59 and IC 63, Sh2-277 around IC 434 and the Flame Nebula).
+SHARPLESS_SAME = {
+    8: "NGC 6334", 11: "NGC 6357", 25: "M 8", 30: "M 20", 44: "IC 4701", 45: "M 17", 49: "M 16", 86: "NGC 6823",
+    100: "NGC 6857", 103: "NGC 6960", 105: "NGC 6888", 117: "NGC 7000", 125: "IC 5146", 131: "IC 1396",
+    142: "NGC 7380", 156: "IC 1470", 158: "NGC 7538", 162: "NGC 7635", 171: "NGC 7822", 184: "NGC 281",
+    190: "IC 1805", 199: "IC 1848", 206: "NGC 1491", 212: "NGC 1624", 220: "NGC 1499", 222: "NGC 1579",
+    229: "IC 405", 234: "IC 417", 236: "IC 410", 237: "NGC 1931", 238: "NGC 1555", 244: "M 1", 248: "IC 443",
+    252: "NGC 2174", 255: "IC 2162", 273: "NGC 2264", 275: "NGC 2238", 279: "NGC 1977", 281: "M 42",
+    288: "IC 466", 292: "IC 2177", 298: "NGC 2359", 311: "NGC 2467",
+}
 
 GREEK = {
     "Alp": "α", "Bet": "β", "Gam": "γ", "Del": "δ", "Eps": "ε", "Zet": "ζ", "Eta": "η", "The": "θ",
@@ -300,9 +331,152 @@ def star_rows(boundaries):
     return rows, disagree
 
 
+def read_vizier(path: pathlib.Path):
+    """Rows of a VizieR tab-separated download as dicts: a header line, a units line and a dashes line, then data."""
+    lines = [l.rstrip("\n") for l in path.read_text(encoding="utf-8").splitlines() if l.strip() and not l.startswith("#")]
+    header = lines[0].split("\t")
+    return [dict(zip(header, (x.strip() for x in line.split("\t")))) for line in lines[3:]]
+
+
+def separation_arcmin(ra1_h: float, dec1: float, ra2_h: float, dec2: float) -> float:
+    a1, d1, a2, d2 = math.radians(ra1_h * 15), math.radians(dec1), math.radians(ra2_h * 15), math.radians(dec2)
+    c = math.sin(d1) * math.sin(d2) + math.cos(d1) * math.cos(d2) * math.cos(a1 - a2)
+    return math.degrees(math.acos(max(-1.0, min(1.0, c)))) * 60
+
+
+def by_designation(dso):
+    """Every deep-sky row by its Id and aliases, to add names to it."""
+    index = {}
+    for r in dso:
+        for a in [r[0]] + r[7].split("|"):
+            index.setdefault(a, r)
+    return index
+
+
+def add_alias(row, alias: str) -> None:
+    aliases = row[7].split("|")
+    if alias not in aliases:
+        row[7] = "|".join(aliases + [alias])
+
+
+def abell_rows(dso, boundaries):
+    """
+    The Abell (1966) planetary nebulae, from the Strasbourg-ESO catalogue: its true PNe (accurate positions) and
+    possible PNe (positions to about 1'). The objects of Abell's list found not to be PNe (A 11, 17, 32, 76: a
+    galaxy, a reflection nebula, plate faults; A 85: a supernova remnant) are not in it and are left out.
+    One that is an NGC or IC object (Abell 37 is IC 972) gets the Abell number as an alias instead of its own row.
+    Returns the new rows and the Sharpless numbers the catalogue gives its PNe, as Sharpless number -> row.
+    """
+    index = by_designation(dso)
+    diam = {r["PNG"]: float(r["oDiam"]) for r in read_vizier(PN_DIR / "v84_diam.tsv") if r["oDiam"]}
+    entries = []  # (abell number, ra h, dec, diameter arcmin or None, other names, Sharpless numbers)
+    seen = set()
+    for r in read_vizier(PN_DIR / "v84_main.tsv"):
+        names = [re.sub(r"\s+", " ", n.strip()) for n in [r["Name"]] + r["Idents"].split(",") if n.strip()]
+        sharpless = [int(m.group(1)) for n in names if (m := re.fullmatch(r"Sh ?2- ?(\d+)", n))]
+        abell = [int(m.group(1)) for n in names if (m := re.fullmatch(r"A (\d+)", n))]
+        ra, dec = float(r["_RAJ2000"]) / 15, float(r["_DEJ2000"])
+        main = strip_zeros(re.sub(r"(NGC|IC) ", r"\1", names[0]))  # "IC 972"
+        if not abell:
+            if sharpless and main in index:  # a PN known by its NGC/IC number: its Sharpless number goes there
+                entries.append((None, ra, dec, None, [main], sharpless))
+            elif sharpless:
+                entries.append((None, ra, dec, diam.get(r["PNG"]), [], sharpless))
+            continue
+        if abell[0] in seen:
+            continue  # listed twice (Abell 21)
+        seen.add(abell[0])
+        entries.append((abell[0], ra, dec, diam.get(r["PNG"]), [main] if main in index else [], sharpless))
+    for r in read_vizier(PN_DIR / "v84_pospn.tsv"):
+        if (m := re.fullmatch(r"A\s*(\d+)", r["Name"])) and int(m.group(1)) not in seen:
+            seen.add(int(m.group(1)))
+            entries.append((int(m.group(1)), float(r["_RAJ2000"]) / 15, float(r["_DEJ2000"]), None, [], []))
+
+    rows, sharpless_pn = [], {}
+    pn_rows = [r for r in dso if r[2] == "PlanetaryNebula"]
+    for number, ra, dec, size, known, sharpless in entries:
+        row = index[known[0]] if known else None
+        if row is None and number is not None:
+            # An Abell PN that OpenNGC has under another number, not named in the Strasbourg-ESO catalogue.
+            near = [r for r in pn_rows if separation_arcmin(ra, dec, float(r[3]), float(r[4])) < 1.0]
+            row = near[0] if near else None
+        if row is None:
+            ident = f"Abell {number}" if number is not None else f"Sh2-{sharpless[0]}"
+            name = ABELL_NAMES.get(number, ident) if number is not None else SHARPLESS_NAMES.get(sharpless[0], ident)
+            aliases = [ident] + ([f"PN A66 {number}"] if number is not None else [])
+            if name != ident:
+                aliases.append(name)
+            row = [ident, name, "PlanetaryNebula", fmt(ra, 6), fmt(dec, 5), "", constellation_at(boundaries, ra, dec),
+                   "|".join(aliases), fmt(size / 60, 2) if size else ""]
+            rows.append(row)
+        elif number is not None:
+            add_alias(row, f"Abell {number}")
+            add_alias(row, f"PN A66 {number}")
+        for n in sharpless:
+            sharpless_pn[n] = row
+    return rows, sharpless_pn
+
+
+def sharpless_rows(dso, sharpless_pn, boundaries):
+    """
+    The Sharpless (1959) HII regions. One that is an NGC/IC object (SHARPLESS_SAME, OpenNGC's own identifiers) or a
+    planetary nebula from abell_rows gets "Sh2-n" as an alias; the rest get rows of their own.
+    """
+    index = by_designation(dso)
+    same = {}
+    for path in (RAW / "NGC.csv", RAW / "addendum.csv"):  # OpenNGC's own cross-identifications ("SH 2-155")
+        for r in read_ngc(path):
+            for ident in r["Identifiers"].split(","):
+                if m := re.fullmatch(r"SH 2-(\d+)", ident.strip()):
+                    designation = strip_zeros(r["Name"])
+                    if designation in index:
+                        same[int(m.group(1))] = index[designation]
+    for n, designation in SHARPLESS_SAME.items():
+        same[n] = index[designation]
+    same.update(sharpless_pn)
+
+    rows, far, rejected = [], [], []
+    for r in read_vizier(SHARPLESS):
+        n = int(r["Sh2"])
+        ra, dec = float(r["_RAJ2000"]) / 15, float(r["_DEJ2000"])
+        size = float(r["Diam"]) if r["Diam"] else None
+        if n in same:
+            row = same[n]
+            # Sharpless's positions are to 0.1 minute of RA and 1' of Dec, for the middle of a big region: up to
+            # about 20' off. Farther than that, or than the region's size, the identification is wrong.
+            d = separation_arcmin(ra, dec, float(row[3]), float(row[4]))
+            if d > max(30.0, size or 0):
+                rejected.append(f"Sh2-{n} / {row[0]}: {d:.0f}'")
+                if row[0] == f"Sh2-{n}":
+                    row[3], row[4] = fmt(ra, 6), fmt(dec, 5)
+                    continue
+            else:
+                if d > max(15.0, 0.5 * (size or 0)):
+                    far.append(f"Sh2-{n} / {row[0]}: {d:.0f}'")
+                add_alias(row, f"Sh2-{n}")
+                continue
+        ident = f"Sh2-{n}"
+        name = SHARPLESS_NAMES.get(n, ident)
+        rows.append([ident, name, SHARPLESS_KINDS.get(n, "Nebula"), fmt(ra, 6), fmt(dec, 5), "",
+                     constellation_at(boundaries, ra, dec), "|".join([ident] + ([name] if name != ident else [])),
+                     fmt(size, 2) if size else ""])
+    if far:
+        print("NOTE: Sharpless regions 15-30' from the object they are the same as:", "; ".join(far))
+    if rejected:
+        print("NOTE: identifications rejected, too far apart:", "; ".join(rejected))
+    return rows, len(same) - len(rejected)
+
+
 def main() -> int:
     dso, messier = deep_sky_rows()
-    stars, disagree = star_rows(read_boundaries())
+    boundaries = read_boundaries()
+    stars, disagree = star_rows(boundaries)
+    abell, sharpless_pn = abell_rows(dso, boundaries)
+    sharpless, sharpless_merged = sharpless_rows(dso + abell, sharpless_pn, boundaries)
+    abell_count = sum(1 for r in dso + abell if any(a.startswith("Abell ") for a in r[7].split("|")))
+    abell_new = sum(1 for r in abell if r[0].startswith("Abell "))
+    sharpless_count = sum(1 for r in dso + abell + sharpless if any(a.startswith("Sh2-") for a in r[7].split("|")))
+    dso += abell + sharpless
     if disagree:  # a name's constellation against the boundaries: stars right on a boundary
         print(f"NOTE: {len(disagree)} named stars lie across the boundary of their name's constellation:", "; ".join(disagree))
     caldwell = {a for r in dso for a in r[7].split("|") if re.fullmatch(r"C \d+", a)}
@@ -321,11 +495,15 @@ def main() -> int:
         f.write("# Deep-sky data: OpenNGC by Mattia Verga, CC-BY-SA-4.0 (https://github.com/mattiaverga/OpenNGC)\n")
         f.write("# Star data: Yale Bright Star Catalogue, 5th rev. ed. (Hoffleit & Warren 1991), via VizieR V/50\n")
         f.write("# Constellations of unnamed stars: IAU boundaries, Roman (1987), via VizieR VI/42\n")
+        f.write("# Abell planetary nebulae: Strasbourg-ESO Catalogue of Galactic PNe (Acker et al. 1992), via VizieR V/84\n")
+        f.write("# Sharpless HII regions: Sharpless (1959), via VizieR VII/20\n")
         f.write("Id;Name;Kind;RaHours;DecDeg;Mag;Const;Aliases;SizeArcmin\n")
         for row in stars + dso:
             f.write(";".join(c.replace(";", ",") for c in row) + "\n")
     print(f"Wrote {OUT.relative_to(ROOT)}: {len(stars)} stars ({named} with proper names), "
-          f"{len(dso)} deep-sky objects, {len(messier)} Messier, {len(caldwell)} Caldwell.")
+          f"{len(dso)} deep-sky objects, {len(messier)} Messier, {len(caldwell)} Caldwell, "
+          f"{abell_count} Abell PNe ({abell_new} new), {sharpless_count} Sharpless ({len(sharpless)} new, "
+          f"{sharpless_merged} the same as other objects).")
     return 0
 
 
