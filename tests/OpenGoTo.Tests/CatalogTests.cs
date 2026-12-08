@@ -23,9 +23,35 @@ public class CatalogTests
     [InlineData("Polaris", "HR 424")]
     [InlineData("jupiter", "Jupiter")]
     [InlineData("NGC 7000", "NGC 7000")]
+    [InlineData("C 20", "NGC 7000")]
+    [InlineData("c80", "NGC 5139")]
+    [InlineData("C 14", "C 14")]
+    [InlineData("Thuban", "HR 5291")]
+    [InlineData("Alcor", "HR 5062")]
+    [InlineData("zeta UMa", "HR 5054")]
+    [InlineData("Mizar B", "HR 5055")]
+    [InlineData("80 UMa", "HR 5062")]
     public void Find(string query, string expectedId)
     {
         Assert.Equal(expectedId, Catalog.Find(query)?.Id);
+    }
+
+    [Fact]
+    public void ContainsAllCaldwellObjects()
+    {
+        for (int i = 1; i <= 109; i++)
+            Assert.NotNull(Catalog.Find($"C {i}"));
+    }
+
+    [Fact]
+    public void ContainsTheNakedEyeStars()
+    {
+        var stars = Catalog.Objects.OfType<FixedObject>().Where(o => o.Kind == ObjectKind.Star && o.Id.StartsWith("HR ", StringComparison.Ordinal)).ToList();
+        Assert.InRange(stars.Count, 8000, 9000);
+        Assert.All(stars, s => Assert.True(s.Magnitude <= 6.5));
+        // Every star has a constellation, also the ones the Bright Star Catalogue gives no name.
+        Assert.All(stars, s => Assert.Equal(3, s.Constellation.Length));
+        Assert.Equal("Lyr", ((FixedObject)Catalog.Find("HR 7003")!).Constellation);
     }
 
     [Fact]
@@ -63,6 +89,9 @@ public class CatalogTests
         Assert.Null(polaris.HoursUntilBelowLimit);
         // M 31 is high in the early evening in December.
         Assert.Contains(list, v => v.Object.Id == "M 31");
+        // Of the catalogue's thousands of stars, only the bright ones.
+        Assert.All(list, v => Assert.False(v.Object.Kind == ObjectKind.Star && v.Object.Id.StartsWith("HR ", StringComparison.Ordinal)
+                                           && v.Magnitude > TonightPlanner.BrightStarLimit));
     }
 
     [Fact]

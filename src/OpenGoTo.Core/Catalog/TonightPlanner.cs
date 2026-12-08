@@ -67,6 +67,12 @@ public static class TonightPlanner
     // With the automatic limit nothing fainter is considered: beyond the reach of any amateur telescope.
     private const double AutoMagnitudeCeiling = 15;
 
+    /// <summary>
+    /// The faintest catalogue star (Yale BSC) Tonight lists. The catalogue has every naked-eye star, thousands of
+    /// them, which would crowd out everything else; search and the Sky view still have them all.
+    /// </summary>
+    public const double BrightStarLimit = 3.5;
+
     public static ObjectCategory CategoryOf(ObjectKind kind) => kind switch
     {
         ObjectKind.Planet or ObjectKind.Moon or ObjectKind.Sun => ObjectCategory.SolarSystem,
@@ -99,6 +105,8 @@ public static class TonightPlanner
             if (obj.Kind == ObjectKind.Sun) continue;
             if ((options.Categories & CategoryOf(obj.Kind)) == 0) continue;
             if (options.MessierOnly && !obj.IsMessier) continue;
+            if (obj is FixedObject { Kind: ObjectKind.Star } star && star.Id.StartsWith("HR ", StringComparison.Ordinal)
+                && !(star.Magnitude <= BrightStarLimit)) continue;
 
             bool auto = options.AutoLimit && options.Sky is not null;
             double magLimit = auto ? AutoMagnitudeCeiling : options.MagnitudeLimit;

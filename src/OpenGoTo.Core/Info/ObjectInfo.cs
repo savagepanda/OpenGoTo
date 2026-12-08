@@ -79,24 +79,28 @@ public static partial class InfoTitles
         _ => [$"{name} (planet)", name],
     };
 
-    /// <summary>"Castor (star)", "Alpha Geminorum", "66 Geminorum", "Castor": a name alone is often shared with other things.</summary>
+    /// <summary>
+    /// "Castor (star)", "Alpha Geminorum", "66 Geminorum", "Castor": a name alone is often shared with other things.
+    /// A double star's fainter component ("Mizar B", "ζ UMa B") uses its star's article.
+    /// </summary>
     public static IReadOnlyList<string> ForStar(CelestialObject star)
     {
         var titles = new List<string>();
-        string name = ParenRegex().Replace(star.Name, "").Trim();
-        bool proper = name != star.Id && !BayerNameRegex().IsMatch(name);
+        string name = ComponentRegex().Replace(ParenRegex().Replace(star.Name, ""), "").Trim();
+        bool proper = name != star.Id && !BayerNameRegex().IsMatch(name) && !FlamsteedNameRegex().IsMatch(name);
         if (proper) titles.Add($"{name} (star)");
         string? genitive = Genitive(star.Constellation);
         if (genitive is not null)
         {
             string? digit = BayerNameRegex().Match(name) is { Success: true } m && m.Groups[1].Value.Length > 0 ? m.Groups[1].Value : null;
-            foreach (string alias in star.Aliases)
+            var aliases = star.Aliases.Prepend(name).Select(a => ComponentRegex().Replace(a, "")).ToList();
+            foreach (string alias in aliases)
                 if (GreekAliasRegex().Match(alias) is { Success: true } g && Greek.Contains(g.Groups[1].Value))
                 {
                     titles.Add($"{char.ToUpperInvariant(g.Groups[1].Value[0])}{g.Groups[1].Value[1..]}{digit} {genitive}");
                     break;
                 }
-            foreach (string alias in star.Aliases)
+            foreach (string alias in aliases)
                 if (FlamsteedRegex().Match(alias) is { Success: true } f)
                 {
                     titles.Add($"{f.Groups[1].Value} {genitive}");
@@ -278,6 +282,10 @@ public static partial class InfoTitles
     [GeneratedRegex(@"^[α-ω](\d?)\s+\w+$")] private static partial Regex BayerNameRegex();
     [GeneratedRegex(@"^([a-z]+)\s+[A-Za-z]{3}$")] private static partial Regex GreekAliasRegex();
     [GeneratedRegex(@"^(\d+)\s*[A-Za-z]")] private static partial Regex FlamsteedRegex();
+    // "28 Tau": a Flamsteed number and the constellation, a designation rather than a name.
+    [GeneratedRegex(@"^\d+\s+[A-Za-z]{3}$")] private static partial Regex FlamsteedNameRegex();
+    // " B" at the end of "Mizar B", "ζ UMa B": the fainter component of a double star.
+    [GeneratedRegex(@"\s+[B-Z]$")] private static partial Regex ComponentRegex();
     [GeneratedRegex(@"\b(7[0-9]7)-(\d)[A-Z0-9]{2}\b")] private static partial Regex BoeingCustomerRegex();
     [GeneratedRegex(@"\d{2,}")] private static partial Regex NumberRegex();
     // "737NG" → "737", "PA-28-140" → "PA-28".

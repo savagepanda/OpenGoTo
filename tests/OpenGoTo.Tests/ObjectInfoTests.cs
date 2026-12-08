@@ -27,6 +27,21 @@ public class ObjectInfoTests
     }
 
     [Fact]
+    public void FainterComponentUsesItsStarsArticle()
+    {
+        var q = For("Mizar B");
+        Assert.Equal("HR 5055", q.SimbadId);
+        Assert.Equal(["Mizar (star)", "Zeta Ursae Majoris", "79 Ursae Majoris", "Mizar", "HR 5055"], q.Titles);
+    }
+
+    [Fact]
+    public void StarKnownByItsFlamsteedNumberIsNotTakenForAName()
+    {
+        var q = For("HR 2707"); // 21 Mon
+        Assert.Equal(["21 Monocerotis", "HR 2707"], q.Titles);
+    }
+
+    [Fact]
     public void MessierObjectTriesMessierThenNgcThenName()
     {
         var q = For("M 42");

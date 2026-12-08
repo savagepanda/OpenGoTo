@@ -12,6 +12,8 @@ The deep-sky rows of `catalog.csv` are derived from [OpenNGC](https://github.com
 
 Star rows come from the Yale Bright Star Catalogue, 5th revised edition (Hoffleit & Warren 1991), via [VizieR](https://vizier.cds.unistra.fr/) catalogue V/50. It is freely distributed by the CDS and NASA's Astronomical Data Center.
 
+The constellation of each star without a Bayer letter or Flamsteed number was looked up in the IAU constellation boundaries of Roman (1987), *Identification of a constellation from a position* (PASP 99, 695), via VizieR catalogue VI/42. Only the resulting constellation abbreviations are included.
+
 ### World Atlas of Artificial Night Sky Brightness: `src/OpenGoTo.Core/Data/skyglow.bin`
 
 How much artificial light brightens the sky at each place comes from the World Atlas of Artificial Night Sky Brightness, licensed under [CC BY-NC 4.0](https://creativecommons.org/licenses/by-nc/4.0/). It was changed from the original: `tools/build_skyglow.py` averaged the 30-arcsecond map into 2-arcminute cells, kept the original 30-arcsecond cells only in and around towns and cities (where the sky changes faster than 2-arcminute cells show), and stored each cell to about 0.05 magnitudes. **This derived data is under CC BY-NC 4.0, not MIT: it may not be used for commercial purposes.** To use OpenGoTo commercially, remove the file (the app then assumes a suburban sky unless one is set by hand) or get permission from the atlas's authors. Its citations, which the licence asks be kept:
