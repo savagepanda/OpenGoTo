@@ -91,6 +91,18 @@ public static class DeskApi
 
     internal static Rig Of(HttpContext c) => (Rig)c.Items[typeof(Rig)]!;
 
+    /// <summary>The eyepieces to choose from, the one in use, and the field the sky draws.</summary>
+    private static DeskField Field(TelescopeSession s)
+    {
+        var views = s.Optics.Views();
+        var field = s.FieldEyepiece;
+        return new DeskField(
+            views.Select(v => new DeskNameValue(v.Eyepiece.Label, v.Short)).DistinctBy(e => e.Name).ToList(),
+            s.EyepieceInUse, s.SuggestedEyepiece?.Eyepiece.Label,
+            field?.Eyepiece.Label, field is null ? null : Math.Round(field.TrueFieldDeg, 4),
+            field is null ? null : Math.Round(field.Magnification, 1));
+    }
+
     // --- state ------------------------------------------------------------------------------------
 
     /// <summary>Everything the panels show. Runs on the session's thread.</summary>
@@ -140,6 +152,7 @@ public static class DeskApi
                 s.SunProtection, s.StopAtAltitudeLimits, s.CheckAlignmentStars,
                 s.ApertureMm, s.TelescopeFocalLengthMm, s.EyepiecesText, s.OpticsSummary,
                 s.SkyQualityText, s.SkyInputText),
+            Field(s),
             new DeskSite(site.LatitudeDeg, site.LongitudeDeg, site.ElevationM),
             new DeskClock(s.LocalTime, s.SiderealTime, s.SkyCondition),
             new DeskWeatherLine(s.WeatherEnabled, s.IsFetchingWeather, s.WeatherSummary, s.WeatherStatus, s.WeatherOutlook),
@@ -342,6 +355,7 @@ public static class DeskApi
         ["apertureMm"] = (s, v) => s.ApertureMm = Finite(v),
         ["focalLengthMm"] = (s, v) => s.TelescopeFocalLengthMm = Finite(v),
         ["eyepieces"] = (s, v) => s.EyepiecesText = Text(v, 600),
+        ["eyepieceInUse"] = (s, v) => s.EyepieceInUse = Text(v, 60),
         ["skyInput"] = (s, v) => s.SkyInputText = Text(v, 20),
         ["name"] = (s, v) =>
         {

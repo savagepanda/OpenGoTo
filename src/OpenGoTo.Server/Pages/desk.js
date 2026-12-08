@@ -90,6 +90,7 @@ function render() {
   setText("tRa", t.ra); setText("tDec", t.dec); setText("tAlt", t.alt); setText("tAz", t.az);
   setText("tState", t.state);
   setText("tAlign", t.connected ? t.alignmentInfo : "");
+  renderEyepiece(S.field);
   $("followBox").hidden = !t.following;
   setText("followText", t.followText);
   setCheck($("tracking"), t.tracking);
@@ -167,6 +168,21 @@ function render() {
     connected: t.connected,
   });
 }
+
+// The eyepiece in use: "Suggested" (follows the suggestion for what is selected) or one of the eyepieces.
+let eyepieceOptions = "";
+function renderEyepiece(f) {
+  if (!f) return; // an older server or the demo's recording
+  const sel = $("tEyepiece");
+  const html = [`<option value="">${esc(f.suggested ? `Suggested: ${f.suggested}` : "Suggested")}</option>`,
+    ...f.eyepieces.map(e => `<option value="${esc(e.name)}" title="${esc(e.value)}">${esc(e.value)}</option>`)].join("");
+  if (html !== eyepieceOptions && document.activeElement !== sel) { sel.innerHTML = html; eyepieceOptions = html; }
+  setVal(sel, f.inUse);
+  sel.disabled = !f.eyepieces.length;
+  sel.title = f.eyepieces.length ? "" : "Add your eyepieces in Settings";
+  sky.setEyepiece(f.fieldDeg ? { label: f.label, fieldDeg: f.fieldDeg, magnification: f.magnification } : null);
+}
+$("tEyepiece").onchange = e => setValues({ eyepieceInUse: e.target.value });
 
 // The telescope for the sky view. While the arrow buttons move it, the server sends its speed and how
 // old the reading is, and the view carries it on between readings. `at` (performance.now() clock) is

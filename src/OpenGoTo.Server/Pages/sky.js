@@ -571,6 +571,12 @@ class SkyView {
   }
   setOptions(o) { this.opts = { ...o }; this.invalidate(); }
   /** What the camera sees ({ widthDeg, heightDeg }), drawn around where the telescope points; null for none. */
+  /** The eyepiece in use, as { label, fieldDeg, magnification }, or null: its field is drawn round where the telescope points. */
+  setEyepiece(e) {
+    const same = e && this.eyepiece && e.label === this.eyepiece.label && e.fieldDeg === this.eyepiece.fieldDeg;
+    if (same || (!e && !this.eyepiece)) return;
+    this.eyepiece = e; this.invalidate();
+  }
   setCameraFrame(f) {
     const same = f && this.cameraFrame && f.widthDeg === this.cameraFrame.widthDeg && f.heightDeg === this.cameraFrame.heightDeg;
     if (same || (!f && !this.cameraFrame)) return;
@@ -884,8 +890,28 @@ class SkyView {
         ctx.stroke();
         this.scopeScreen = [p[0] + r, p[1] - r];
       }
-      if (this.cameraFrame && this.opts.cameraFrame !== false) this.drawCameraFrame(ctx);
+      if (this.opts.cameraFrame !== false) {
+        if (this.cameraFrame) this.drawCameraFrame(ctx);
+        else if (this.eyepiece) this.drawEyepieceField(ctx, pxPerDeg);
+      }
     }
+  }
+
+  /** The eyepiece's field: a circle on the sky round where the telescope points, named once it is big enough to read. */
+  drawEyepieceField(ctx, pxPerDeg) {
+    const { label, fieldDeg, magnification } = this.eyepiece, c = hzVector(this.shownAlt, this.shownAz);
+    const e = unit(cross([0, 0, 1], c)), n = Math.abs(c[2]) > .9999 ? [0, 1, 0] : cross(c, e), r = fieldDeg / 2;
+    const ring = Array.from({ length: 73 }, (_, i) => {
+      const t = i * 5 * D2R;
+      return toScene(add(mul(c, cosD(r)), mul(add(mul(e, Math.cos(t)), mul(n, Math.sin(t))), sinD(r))));
+    });
+    ctx.save();
+    ctx.strokeStyle = C.scope; ctx.lineWidth = 1.5; ctx.setLineDash([6, 4]);
+    this.curve(ctx, ring);
+    ctx.restore();
+    const radius = r * pxPerDeg, p = this.cam.project(sceneAltAz(this.shownAlt, this.shownAz));
+    if (p && radius > 30)
+      this.labels.push({ text: `${label} · ${Math.round(magnification)}× · ${fieldText(fieldDeg)}`, x: p[0] + radius * .71, y: p[1] + radius * .71, offset: 4, color: C.scope, size: 11.5, priority: 150 });
   }
 
   /**
@@ -1303,6 +1329,8 @@ class SkyView {
 }
 
 const displayName = o => !o.name || o.name === o.id ? o.id : `${o.name} (${o.id})`;
+/** A field's width as EyepieceView.FieldText writes it: "1.2°", "0.62°", "35′". */
+function fieldText(d) { return d >= 1 ? `${d.toFixed(1)}°` : d >= .1 ? `${d.toFixed(2)}°` : `${Math.round(d * 60)}′`; }
 function fmtH(h) { h = norm360(h * 15) / 15; const t = Math.round(h * 3600), a = Math.floor(t / 3600), b = Math.floor(t % 3600 / 60), c = t % 60; return `${String(a).padStart(2, "0")}h ${String(b).padStart(2, "0")}m ${String(c).padStart(2, "0")}s`; }
 function fmtD(d) { const s = d < 0 ? "-" : "+", t = Math.round(Math.abs(d) * 3600), a = Math.floor(t / 3600), b = Math.floor(t % 3600 / 60), c = t % 60; return `${s}${String(a).padStart(2, "0")}° ${String(b).padStart(2, "0")}′ ${String(c).padStart(2, "0")}″`; }
 

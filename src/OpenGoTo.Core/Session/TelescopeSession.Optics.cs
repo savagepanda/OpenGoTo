@@ -41,6 +41,37 @@ public partial class TelescopeSession
 
     public TelescopeOptics Optics => new(_settings.ApertureMm, _settings.TelescopeFocalLengthMm, _settings.Eyepieces);
 
+    /// <summary>
+    /// The eyepiece in the telescope, by its label ("25 mm Plössl"), or empty for the one suggested for
+    /// what is selected. A label that isn't among the eyepieces counts as empty.
+    /// </summary>
+    public string EyepieceInUse
+    {
+        get => _settings.EyepieceInUse is { } label && _settings.Eyepieces.Any(e => e.Label == label) ? label : "";
+        set => SetOptics(() => _settings.EyepieceInUse = string.IsNullOrWhiteSpace(value) ? null : value.Trim());
+    }
+
+    /// <summary>The eyepiece suggested for what is selected, or null with nothing selected or no eyepieces.</summary>
+    public EyepieceView? SuggestedEyepiece =>
+        SelectedObject?.Object is { } obj ? EyepieceAdvisor.ForObject(Optics, obj.Kind, obj.GetSizeArcmin(DateTime.UtcNow)).Best : null;
+
+    /// <summary>
+    /// The eyepiece whose field the sky shows around where the telescope points: the one in use, else the
+    /// one suggested for what is selected, else the widest. Null with no eyepieces.
+    /// </summary>
+    public EyepieceView? FieldEyepiece
+    {
+        get
+        {
+            var views = Optics.Views();
+            if (views.Count == 0) return null;
+            string label = EyepieceInUse;
+            return views.FirstOrDefault(v => label.Length > 0 && v.Eyepiece.Label == label)
+                ?? SuggestedEyepiece
+                ?? views.MaxBy(v => v.TrueFieldDeg);
+        }
+    }
+
     /// <summary>"203 mm f/10.0, useful up to 350×. 25 mm: 81×, 0.62° field, exit pupil 2.5 mm".</summary>
     public string OpticsSummary
     {
@@ -64,6 +95,7 @@ public partial class TelescopeSession
         OnPropertyChanged(nameof(ApertureMm));
         OnPropertyChanged(nameof(TelescopeFocalLengthMm));
         OnPropertyChanged(nameof(EyepiecesText));
+        OnPropertyChanged(nameof(EyepieceInUse));
         OnPropertyChanged(nameof(OpticsSummary));
         OnPropertyChanged(nameof(SkyQualityText)); // the telescope's limit
         UpdateSelectedDetails();

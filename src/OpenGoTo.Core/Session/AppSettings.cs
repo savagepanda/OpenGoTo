@@ -143,6 +143,9 @@ public sealed class AppSettings
     /// <summary>The eyepieces to suggest from; the 25 mm that comes with most Celestron telescopes until set.</summary>
     public List<Optics.Eyepiece> Eyepieces { get; set; } = [new(25, 50)];
 
+    /// <summary>The eyepiece in the telescope, by its label ("25 mm Plössl"); null for the one suggested for what is selected.</summary>
+    public string? EyepieceInUse { get; set; }
+
     /// <summary>
     /// The site's sky on a dark moonless night (mag/arcsec²), as set by hand or from a star count; null to use
     /// the light-pollution atlas for the location.

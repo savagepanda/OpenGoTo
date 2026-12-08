@@ -12,6 +12,7 @@ public sealed record DeskState(
     int SelectionSeq,
     DeskAlignment Alignment,
     DeskSettings Settings,
+    DeskField Field,
     DeskSite Site,
     DeskClock Clock,
     DeskWeatherLine Weather,
@@ -57,6 +58,14 @@ public sealed record DeskSettings(
     bool SunProtection, bool StopAtAltitudeLimits, bool CheckAlignmentStars,
     double ApertureMm, double FocalLengthMm, string Eyepieces, string OpticsSummary,
     string SkyQuality, string SkyInput);
+
+/// <summary>
+/// The eyepieces to choose from (label, and a short line with power and field), the one in use (empty for
+/// the suggested one), and the field the sky draws around where the telescope points.
+/// </summary>
+public sealed record DeskField(
+    IReadOnlyList<DeskNameValue> Eyepieces, string InUse, string? Suggested,
+    string? Label, double? FieldDeg, double? Magnification);
 
 public sealed record DeskSite(double LatitudeDeg, double LongitudeDeg, double ElevationM);
 

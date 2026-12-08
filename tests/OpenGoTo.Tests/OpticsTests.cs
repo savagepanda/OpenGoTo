@@ -1,7 +1,9 @@
 using OpenGoTo.Core.Aircraft;
+using OpenGoTo.Core.Astronomy;
 using OpenGoTo.Core.Catalog;
 using OpenGoTo.Core.Optics;
 using OpenGoTo.Core.Satellites;
+using OpenGoTo.Core.Session;
 
 namespace OpenGoTo.Tests;
 
@@ -94,5 +96,87 @@ public class OpticsTests
         Assert.Equal(11.0, AircraftSizes.WingspanM("C172")); // not the C-17
         Assert.Null(AircraftSizes.WingspanM("ZZZZ"));
         Assert.Null(AircraftSizes.WingspanM(null));
+    }
+
+    [Fact]
+    public void FieldOfView_WidthAtADistance()
+    {
+        // A 1° field at M31's distance (2.5 million light-years) is about 43,600 light-years across.
+        Assert.InRange(FieldOfView.WidthAt(2.5e6, 1), 43_500, 43_700);
+        Assert.Equal(0, FieldOfView.WidthAt(0, 1));
+    }
+
+    [Fact]
+    public void FieldOfView_CircleHoldsWhatIsWithinHalfItsWidth()
+    {
+        var centre = SkyVectors.FromHorizontal(new HorizontalCoordinates(45, 120));
+        Assert.True(FieldOfView.InCircle(centre, SkyVectors.FromHorizontal(new HorizontalCoordinates(45.49, 120)), 1));
+        Assert.False(FieldOfView.InCircle(centre, SkyVectors.FromHorizontal(new HorizontalCoordinates(45.51, 120)), 1));
+        Assert.False(FieldOfView.InCircle(centre, centre * -1, 1));
+    }
+
+    [Fact]
+    public void FieldOfView_RectangleHoldsItsCornersButNotPastItsEdges()
+    {
+        // A 1° × 0.5° camera frame pointing at the horizon due north (Y), its top towards the zenith (Z).
+        var centre = new Vec3(0, 1, 0);
+        var up = new Vec3(0, 0, 1);
+        Vec3 At(double xDeg, double yDeg) => new(AstroMath.TanD(xDeg), 1, AstroMath.TanD(yDeg));
+        foreach (var (x, y) in new[] { (0.49, 0.24), (-0.49, 0.24), (0.49, -0.24), (-0.49, -0.24), (0.0, 0.0) })
+            Assert.True(FieldOfView.InRectangle(centre, up, At(x, y), 1, 0.5), $"{x}, {y}");
+        foreach (var (x, y) in new[] { (0.51, 0.0), (-0.51, 0.0), (0.0, 0.26), (0.0, -0.26) })
+            Assert.False(FieldOfView.InRectangle(centre, up, At(x, y), 1, 0.5), $"{x}, {y}");
+        // Turned a quarter turn (its top towards the west), the wide side is now up and down.
+        Assert.True(FieldOfView.InRectangle(centre, new Vec3(-1, 0, 0), At(0, 0.45), 1, 0.5));
+        Assert.False(FieldOfView.InRectangle(centre, new Vec3(-1, 0, 0), At(0.45, 0), 1, 0.5));
+        Assert.False(FieldOfView.InRectangle(centre, up, centre * -1, 1, 0.5));
+    }
+
+    [Fact]
+    public async Task Session_FieldIsTheEyepieceInUseElseTheSuggestedOne()
+    {
+        using var context = new SessionContext();
+        var settings = new AppSettings
+        {
+            ReadOnly = true, FolderPath = Path.Combine(Path.GetTempPath(), "opengoto-tests"),
+            WeatherEnabled = false, SatellitesEnabled = false, LocationConfirmed = true,
+            ApertureMm = 203, TelescopeFocalLengthMm = 2032,
+            Eyepieces = [new(32, 52), new(25, 50, "Plössl"), new(12, 60), new(6, 82, "Nagler")],
+        };
+        var session = await context.InvokeAsync(() => new TelescopeSession(settings, new FixedAnswerPrompt(true)));
+        try
+        {
+            await context.InvokeAsync(() =>
+            {
+                // Nothing selected and nothing chosen: the widest field.
+                session.SelectedObject = null;
+                Assert.Equal("", session.EyepieceInUse);
+                Assert.Equal(32, session.FieldEyepiece!.Eyepiece.FocalLengthMm);
+
+                // The Ring Nebula selected: the 12 mm suggested for it.
+                session.SelectObject(session.Catalog.Find("M 57")!);
+                Assert.Equal(12, session.SuggestedEyepiece!.Eyepiece.FocalLengthMm);
+                Assert.Equal(12, session.FieldEyepiece!.Eyepiece.FocalLengthMm);
+
+                // Chosen by hand: that one, whatever is selected.
+                session.EyepieceInUse = "25 mm Plössl";
+                Assert.Equal("25 mm Plössl", session.EyepieceInUse);
+                Assert.Equal(50 / (2032 / 25.0), session.FieldEyepiece!.TrueFieldDeg, 1e-9);
+
+                // Taken out of the list: back to the suggested one.
+                session.EyepiecesText = "32 52, 12 60, 6 82 Nagler";
+                Assert.Equal("", session.EyepieceInUse);
+                Assert.Equal(12, session.FieldEyepiece!.Eyepiece.FocalLengthMm);
+
+                // No eyepieces: no field.
+                session.EyepiecesText = "";
+                Assert.Null(session.FieldEyepiece);
+                return true;
+            });
+        }
+        finally
+        {
+            await context.InvokeAsync(session.ShutdownAsync);
+        }
     }
 }

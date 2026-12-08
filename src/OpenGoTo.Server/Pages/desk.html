@@ -56,6 +56,10 @@
         <label class="check"><input id="tracking" type="checkbox"> Tracking</label>
       </div>
       <p id="tAlign" class="muted small"></p>
+      <div class="row between" title="The eyepiece in the telescope: the sky view draws its field round where the telescope points. Suggested follows the eyepiece suggested for what is selected.">
+        <label for="tEyepiece" class="muted">Eyepiece</label>
+        <select id="tEyepiece"></select>
+      </div>
       <div id="followBox" hidden>
         <p id="followText" class="small follow"></p>
         <div class="row"><button id="followStop" class="primary">Stop following</button></div>
@@ -435,7 +439,7 @@
   <label class="check"><input type="checkbox" data-opt="map"> Map</label>
   <label class="check"><input type="checkbox" data-opt="satellites" title="Satellites above the horizon now, with where they go next"> Satellites</label>
   <label class="check"><input type="checkbox" data-opt="aircraft" title="Aircraft around you now (turn them on in the Aircraft page)"> Aircraft</label>
-  <label class="check"><input type="checkbox" data-opt="cameraFrame" title="What the camera sees, around where the telescope points (with a camera connected)"> Camera frame</label>
+  <label class="check"><input type="checkbox" data-opt="cameraFrame" title="What the eyepiece or camera takes in, around where the telescope points"> Field of view</label>
   <hr>
   <label class="check"><input type="checkbox" data-opt="follow"> Follow the telescope</label>
   <div class="row"><button id="resetZoom">Reset zoom</button></div>
