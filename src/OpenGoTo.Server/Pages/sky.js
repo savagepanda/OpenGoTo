@@ -711,6 +711,8 @@ class SkyView {
     if (this.movers.length && this.showsNow && (this.opts.satellites || this.opts.aircraft) && t - this.lastMoverFrame > 100) { this.lastMoverFrame = t; this.invalidate(); }
     const wx = this.opts.weather ? weatherAt(this.weather, this.chartMs) : null;
     const animated = wx && (wx.precipitating);
+    // Covered by the zoomed-out views (cosmos.js): keep the telescope easing, but draw nothing.
+    if (this.covered) return;
     if (this.dirty) {
       this.dirty = false;
       this.updateCamera();
@@ -1315,6 +1317,8 @@ class SkyView {
       const zoomIn = e.deltaY < 0;
       if (e.ctrlKey) this.distance = clamp(this.distance * (zoomIn ? 1 / 1.15 : 1.15), 1.5, 15);
       else {
+        // Already as wide as it goes: zoom out into space (cosmos.js), if that is turned on.
+        if (!zoomIn && this.fov >= 120 && this.onZoomOutPastWidest) { this.onZoomOutPastWidest(); return; }
         const fov = clamp(this.fov * (zoomIn ? 1 / 1.2 : 1.2), 1, 120);
         if (zoomIn && !this.opts.follow) { // zoom towards the cursor
           const p = pos(e), target = altAz(fromScene(this.cam.unproject(p[0], p[1]))), t = 1 - fov / this.fov;
@@ -1335,4 +1339,6 @@ function fmtH(h) { h = norm360(h * 15) / 15; const t = Math.round(h * 3600), a =
 function fmtD(d) { const s = d < 0 ? "-" : "+", t = Math.round(Math.abs(d) * 3600), a = Math.floor(t / 3600), b = Math.floor(t % 3600 / 60), c = t % 60; return `${s}${String(a).padStart(2, "0")}° ${String(b).padStart(2, "0")}′ ${String(c).padStart(2, "0")}″`; }
 
 window.SkyView = SkyView;
+/** The sky's maths, for the zoomed-out views (cosmos.js). */
+window.SkyMath = { gmstDeg, eqVector, hzVector, eqToHz, apply, applyT, raDec, fieldText, displayName, kindLabel, bodyColors };
 })();

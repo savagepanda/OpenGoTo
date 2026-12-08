@@ -383,17 +383,20 @@ async function pickObject(id) {
 }
 
 // View options
-const defaults = { constellations: true, labels: true, deepSky: true, altAzGrid: true, eqGrid: false, weather: true, skyline: true, map: true, satellites: true, aircraft: true, cameraFrame: true, follow: false };
+const defaults = { constellations: true, labels: true, deepSky: true, altAzGrid: true, eqGrid: false, weather: true, skyline: true, map: true, satellites: true, aircraft: true, cameraFrame: true, follow: false, cosmos: true, trueScale: false };
 const opts = Object.assign({}, defaults, JSON.parse(localStorage.getItem("cmSkyOptions") || "{}"));
 function applyOptions() {
   localStorage.setItem("cmSkyOptions", JSON.stringify(opts));
   document.querySelectorAll("#viewFly [data-opt]").forEach(cb => cb.checked = !!opts[cb.dataset.opt]);
-  $("map").hidden = !opts.map;
+  $("map").hidden = !opts.map || cosmos.active;
+  $("zoomOutBtn").disabled = !opts.cosmos;
   sky.setOptions(opts);
+  cosmos.setOptions(opts);
   if (S) { lastMoverOptions = null; renderMovers(); }
 }
 document.querySelectorAll("#viewFly [data-opt]").forEach(cb => cb.onchange = () => { opts[cb.dataset.opt] = cb.checked; applyOptions(); });
-$("resetZoom").onclick = () => sky.resetCamera();
+$("resetZoom").onclick = () => cosmos.active ? cosmos.reset() : sky.resetCamera();
+$("zoomOutBtn").onclick = () => { closeFlyouts(); cosmos.enter(0); };
 
 // Time
 function updateTime() {
@@ -444,6 +447,7 @@ document.addEventListener("keydown", e => {
   if (e.key === "Escape") {
     if (!$("ctx").hidden) { $("ctx").hidden = true; return; }
     if (flyoutOpen) { closeFlyouts(); return; }
+    cosmos.exit(); // back from space to the sky, and (as always) stop the telescope
     api("stop", {}).catch(fail);
     return;
   }
@@ -974,6 +978,14 @@ const sky = new SkyView({
   onContext: showSkyMenu,
   onFollowChanged: follow => { opts.follow = follow; applyOptions(); },
 });
+
+// Zooming out past the widest sky: the Earth, then the solar system, with the telescope's beam (cosmos.js).
+const cosmos = new CosmosView({
+  sky, canvas: $("cosmos"), crumbs: $("cosmosCrumbs"), area: $("skyArea"), api,
+  onSelect: id => /^(sat|ac):/.test(id) ? pickMover(id) : pickObject(id),
+  onActive: on => { $("map").hidden = on || !opts.map; },
+});
+sky.onZoomOutPastWidest = () => { if (opts.cosmos) cosmos.enter(0); };
 
 const map = new MiniMap($("map"), $("mapCanvas"), {
   tileUrl: (z, x, y) => `api/desk/tiles/${z}/${x}/${y}?k=${encodeURIComponent(KEY)}`,

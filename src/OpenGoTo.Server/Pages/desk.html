@@ -85,6 +85,8 @@
     <canvas id="skyBack"></canvas>
     <canvas id="skyGl"></canvas>
     <canvas id="skyFront"></canvas>
+    <canvas id="cosmos" hidden></canvas>
+    <nav id="cosmosCrumbs" hidden></nav>
     <div id="skyLoading" class="muted">Loading the sky…</div>
     <div id="cards">
       <div id="selCard" class="card float" hidden>
@@ -444,6 +446,10 @@
   <label class="check"><input type="checkbox" data-opt="follow"> Follow the telescope</label>
   <div class="row"><button id="resetZoom">Reset zoom</button></div>
   <hr>
+  <label class="check"><input type="checkbox" data-opt="cosmos" title="Wheel out past the widest view to see the telescope's beam from the Earth's orbit and the solar system"> Zoom out into space</label>
+  <label class="check"><input type="checkbox" data-opt="trueScale" title="Draw the planets and the Moon's orbit at their real sizes (most become too small to see)"> True scale</label>
+  <div class="row"><button id="zoomOutBtn" title="See the telescope's beam from space">Zoom out</button></div>
+  <hr>
   <h3>Star party</h3>
   <label class="check" title="Show where this telescope points to the other telescopes on this server that share theirs, and see them here. Only where it points is shared."><input type="checkbox" id="shareActivity"> Share activity</label>
   <p id="shareNote" class="muted small"></p>
@@ -468,6 +474,7 @@
 
 <script src="assets/map.js"></script>
 <script src="assets/sky.js"></script>
+<script src="assets/cosmos.js"></script>
 <script src="assets/desk.js"></script>
 <script src="assets/camera.js"></script>
 </body>
