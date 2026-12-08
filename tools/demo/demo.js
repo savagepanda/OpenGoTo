@@ -57,8 +57,26 @@
     S.connection = { mountsFound: [], mountsFoundIndex: -1, mountsNote: "", findingMounts: false, ...S.connection }; // recorded before Find mounts
     S.connection.kind = "SimulatorAux";
     S.lastMessage = "";
+    S.field = fieldNow(); // recorded before the eyepiece box
     addLog(`Demo: the sky over ${DEMO.place} as it was on ${new RealDate(DEMO.recordedMs).toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric" })}, with a simulated telescope.`);
   })();
+
+  /** The eyepiece box and the field circle, from the settings as the server works them out. */
+  let eyepieceInUse = "";
+  function fieldNow() {
+    const st = S.settings, eps = [];
+    for (const part of String(st.eyepieces || "").split(/[,;\n]/)) {
+      const m = /(\d+(?:\.\d+)?)\s*mm(?:\s+(\d+(?:\.\d+)?)\s*°)?/.exec(part);
+      if (!m) continue;
+      const mm = +m[1], afov = m[2] ? +m[2] : 50, mag = st.focalLengthMm / mm;
+      eps.push({ label: `${m[1]} mm`, mag, deg: afov / mag });
+    }
+    const name = e => `${e.label} (${Math.round(e.mag)}×, ${e.deg.toFixed(2)}° field)`;
+    if (!eps.some(e => e.label === eyepieceInUse)) eyepieceInUse = "";
+    const use = eps.find(e => e.label === eyepieceInUse) || eps.reduce((a, e) => !a || e.deg > a.deg ? e : a, null);
+    return { eyepieces: eps.map(e => ({ name: e.label, value: name(e) })), inUse: eyepieceInUse, suggested: null,
+      label: use ? use.label : null, fieldDeg: use ? use.deg : null, magnification: use ? use.mag : null };
+  }
 
   // --- sky positions -----------------------------------------------------------------------------
 
@@ -91,6 +109,18 @@
       if (dra > 12) dra -= 24; else if (dra < -12) dra += 24;
       return { ...x, ra: ((x.ra + dra * t) % 24 + 24) % 24, dec: x.dec + (y.dec - x.dec) * t };
     });
+  }
+  /** The zoomed-out solar system (cosmos.js) at a time, between the recorded half hours. */
+  async function systemAt(ms) {
+    const sys = await load("system.json"), frames = sys.frames;
+    let i = 1;
+    while (i < frames.length - 1 && frames[i].ms < ms) i++;
+    const a = frames[i - 1], b = frames[i], t = Math.min(1, Math.max(0, (ms - a.ms) / (b.ms - a.ms)));
+    const mix = (p, q) => p.map((v, k) => v + (q[k] - v) * t);
+    return {
+      utc: new RealDate(ms).toISOString(), earth: mix(a.earth, b.earth), moon: mix(a.moon, b.moon), orbits: sys.orbits,
+      bodies: sys.bodies.map((x, k) => ({ ...x, xyz: mix(a.bodies[k][1], b.bodies[k][1]) })),
+    };
   }
   /** Where an object is now, by id: { ra, dec, name, kind, mag }. */
   function find(id) {
@@ -346,6 +376,8 @@
       case "desk/sky/bodies": return { utc: q.get("utc"), bodies: bodiesAt(RealDate.parse(q.get("utc")) || now()) };
       case "desk/sky/weather": return load("skyweather.json");
       case "desk/sky/movers": return movers();
+      case "desk/sky/system": return systemAt(RealDate.parse(q.get("utc")) || now());
+      case "desk/sky/orbits": return { ...(await load("orbits.json")), now: now() };
       case "desk/sky/others": return { sharing: false, others: 0, telescopes: [] };
       case "desk/horizon": return { altitudes: null };
       case "desk/satellites": {
@@ -430,7 +462,9 @@
         if (String(v) !== String(S.settings[name])) return no(`The demo stays at ${DEMO.place}: its sky was recorded there.`);
       }
       else if (name === "shareActivity") { if (v) return no("Sharing with other telescopes on the server isn't in this demo."); }
+      else if (name === "eyepieceInUse") eyepieceInUse = String(v);
     }
+    S.field = fieldNow();
     changed = true;
     return ok();
   }

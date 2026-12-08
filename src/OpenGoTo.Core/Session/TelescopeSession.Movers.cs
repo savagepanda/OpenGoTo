@@ -412,11 +412,11 @@ public partial class TelescopeSession
         return list;
     }
 
-    /// <summary>Every satellite's orbit, one revolution from now, for the zoomed-out Earth view.</summary>
-    public IReadOnlyList<SatelliteOrbit> SatelliteOrbits()
+    /// <summary>Every satellite's orbit, one revolution from <paramref name="utc"/> (now if null), for the zoomed-out Earth view.</summary>
+    public IReadOnlyList<SatelliteOrbit> SatelliteOrbits(DateTime? utc = null)
     {
-        var now = DateTime.UtcNow;
-        return _elements.Select(tle => SatelliteOrbitFor(tle, now)).OfType<SatelliteOrbit>().ToList();
+        var from = utc ?? DateTime.UtcNow;
+        return _elements.Select(tle => SatelliteOrbitFor(tle, from)).OfType<SatelliteOrbit>().ToList();
     }
 
     /// <summary>A satellite's orbit, one revolution from <paramref name="now"/> in 120 steps; null if it can't be worked out.</summary>

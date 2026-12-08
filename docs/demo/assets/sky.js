@@ -571,6 +571,12 @@ class SkyView {
   }
   setOptions(o) { this.opts = { ...o }; this.invalidate(); }
   /** What the camera sees ({ widthDeg, heightDeg }), drawn around where the telescope points; null for none. */
+  /** The eyepiece in use, as { label, fieldDeg, magnification }, or null: its field is drawn round where the telescope points. */
+  setEyepiece(e) {
+    const same = e && this.eyepiece && e.label === this.eyepiece.label && e.fieldDeg === this.eyepiece.fieldDeg;
+    if (same || (!e && !this.eyepiece)) return;
+    this.eyepiece = e; this.invalidate();
+  }
   setCameraFrame(f) {
     const same = f && this.cameraFrame && f.widthDeg === this.cameraFrame.widthDeg && f.heightDeg === this.cameraFrame.heightDeg;
     if (same || (!f && !this.cameraFrame)) return;
@@ -705,6 +711,8 @@ class SkyView {
     if (this.movers.length && this.showsNow && (this.opts.satellites || this.opts.aircraft) && t - this.lastMoverFrame > 100) { this.lastMoverFrame = t; this.invalidate(); }
     const wx = this.opts.weather ? weatherAt(this.weather, this.chartMs) : null;
     const animated = wx && (wx.precipitating);
+    // Covered by the zoomed-out views (cosmos.js): keep the telescope easing, but draw nothing.
+    if (this.covered) return;
     if (this.dirty) {
       this.dirty = false;
       this.updateCamera();
@@ -884,8 +892,28 @@ class SkyView {
         ctx.stroke();
         this.scopeScreen = [p[0] + r, p[1] - r];
       }
-      if (this.cameraFrame && this.opts.cameraFrame !== false) this.drawCameraFrame(ctx);
+      if (this.opts.cameraFrame !== false) {
+        if (this.cameraFrame) this.drawCameraFrame(ctx);
+        else if (this.eyepiece) this.drawEyepieceField(ctx, pxPerDeg);
+      }
     }
+  }
+
+  /** The eyepiece's field: a circle on the sky round where the telescope points, named once it is big enough to read. */
+  drawEyepieceField(ctx, pxPerDeg) {
+    const { label, fieldDeg, magnification } = this.eyepiece, c = hzVector(this.shownAlt, this.shownAz);
+    const e = unit(cross([0, 0, 1], c)), n = Math.abs(c[2]) > .9999 ? [0, 1, 0] : cross(c, e), r = fieldDeg / 2;
+    const ring = Array.from({ length: 73 }, (_, i) => {
+      const t = i * 5 * D2R;
+      return toScene(add(mul(c, cosD(r)), mul(add(mul(e, Math.cos(t)), mul(n, Math.sin(t))), sinD(r))));
+    });
+    ctx.save();
+    ctx.strokeStyle = C.scope; ctx.lineWidth = 1.5; ctx.setLineDash([6, 4]);
+    this.curve(ctx, ring);
+    ctx.restore();
+    const radius = r * pxPerDeg, p = this.cam.project(sceneAltAz(this.shownAlt, this.shownAz));
+    if (p && radius > 30)
+      this.labels.push({ text: `${label} · ${Math.round(magnification)}× · ${fieldText(fieldDeg)}`, x: p[0] + radius * .71, y: p[1] + radius * .71, offset: 4, color: C.scope, size: 11.5, priority: 150 });
   }
 
   /**
@@ -1289,6 +1317,8 @@ class SkyView {
       const zoomIn = e.deltaY < 0;
       if (e.ctrlKey) this.distance = clamp(this.distance * (zoomIn ? 1 / 1.15 : 1.15), 1.5, 15);
       else {
+        // Already as wide as it goes: zoom out into space (cosmos.js), if that is turned on.
+        if (!zoomIn && this.fov >= 120 && this.onZoomOutPastWidest) { this.onZoomOutPastWidest(); return; }
         const fov = clamp(this.fov * (zoomIn ? 1 / 1.2 : 1.2), 1, 120);
         if (zoomIn && !this.opts.follow) { // zoom towards the cursor
           const p = pos(e), target = altAz(fromScene(this.cam.unproject(p[0], p[1]))), t = 1 - fov / this.fov;
@@ -1303,8 +1333,12 @@ class SkyView {
 }
 
 const displayName = o => !o.name || o.name === o.id ? o.id : `${o.name} (${o.id})`;
+/** A field's width as EyepieceView.FieldText writes it: "1.2°", "0.62°", "35′". */
+function fieldText(d) { return d >= 1 ? `${d.toFixed(1)}°` : d >= .1 ? `${d.toFixed(2)}°` : `${Math.round(d * 60)}′`; }
 function fmtH(h) { h = norm360(h * 15) / 15; const t = Math.round(h * 3600), a = Math.floor(t / 3600), b = Math.floor(t % 3600 / 60), c = t % 60; return `${String(a).padStart(2, "0")}h ${String(b).padStart(2, "0")}m ${String(c).padStart(2, "0")}s`; }
 function fmtD(d) { const s = d < 0 ? "-" : "+", t = Math.round(Math.abs(d) * 3600), a = Math.floor(t / 3600), b = Math.floor(t % 3600 / 60), c = t % 60; return `${s}${String(a).padStart(2, "0")}° ${String(b).padStart(2, "0")}′ ${String(c).padStart(2, "0")}″`; }
 
 window.SkyView = SkyView;
+/** The sky's maths, for the zoomed-out views (cosmos.js). */
+window.SkyMath = { gmstDeg, eqVector, hzVector, eqToHz, apply, applyT, raDec, fieldText, displayName, kindLabel, bodyColors };
 })();

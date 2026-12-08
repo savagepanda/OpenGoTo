@@ -155,8 +155,9 @@ class CosmosView {
     } else {
       const sys = this.system, earth = sys ? sys.earth : [1, 0, 0], dir = b ? rows(EQ_TO_ECL, b.eq) : [0, 1, 0];
       this.cam.lookFrom(add(add(unit(earth), mul(dir, -.8)), mul(up, .9)));
-      // Far enough out to take in the planet the telescope is on.
-      const on = b && b.on && sys && sys.bodies.find(x => x.body === b.on.body);
+      // Far enough out to take in the planet the telescope is on, else the selected one.
+      const sel = this.sky.selected, want = b && b.on && b.on.body || sel && sel.id;
+      const on = want && sys && sys.bodies.find(x => x.body === want);
       if (on && this.cam.dist < LEVELS[this.level].max) this.cam.dist = clamp(2.2 * len(on.xyz), this.cam.dist, LEVELS[this.level].max * .8);
     }
   }

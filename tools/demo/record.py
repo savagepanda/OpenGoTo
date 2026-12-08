@@ -5,12 +5,13 @@ sets the demo location, connects the built-in Evolution simulator, and saves the
 page asks for into docs/demo/data/. The demo page (tools/demo/demo.js) plays them back, with its
 clock set to the moment they were recorded. Then run tools/demo/build.py to copy the pages.
 
-    python3 tools/demo/record.py [--server <opengoto-server>] [--no-info] [--keep]
+    python3 tools/demo/record.py [--server <opengoto-server>] [--no-info] [--keep] [--cosmos-only]
 
 --server runs a published server instead of building it with `dotnet run`. --no-info skips the
 Info cards (looked up on Wikipedia and others). --keep keeps the server's data folder and log.
 --shrink only makes the Info cards' pictures smaller (it needs Pillow, which the recording uses if
-it is installed).
+it is installed). --cosmos-only records just the zoomed-out views' solar system and satellite orbits
+for the moment of the recording already there (meta.json), and leaves the rest of it as it is.
 
 The server words times in its own time zone, so run this where the time zone can be set to the demo
 site's (Linux or macOS: it sets TZ for the server). On Windows, publish the server for Linux and
@@ -100,7 +101,10 @@ def main():
     try:
         rigs = wait_for("the server", lambda: call("/admin/api/rigs", key="demo-recorder"), 300)
         key = rigs["rigs"][0]["links"]["local"].split("#k=")[1]
-        record(key)
+        if "--cosmos-only" in sys.argv:
+            record_cosmos_only(key)
+        else:
+            record(key)
     finally:
         stop(server)
         log.close()
@@ -164,6 +168,7 @@ def record(key):
         bodies.append({"ms": int(t.timestamp() * 1000), "bodies": r["bodies"]})
         t += timedelta(minutes=15)
     save("bodies.json", bodies)
+    record_cosmos(api, recorded)
 
     # Tonight: the list as it first shows, and for the demo's own filtering, each kind of object on
     # its own (the server lists 400 at most), with the limit for the sky and to magnitude 15.
@@ -226,6 +231,35 @@ def record(key):
     save("meta.json", {"recordedMs": int(recorded.timestamp() * 1000), "recordedUtc": recorded.isoformat(timespec="seconds"),
                        "place": SITE["place"], "timeZone": SITE["timeZone"], "windowsTime": os.name == "nt"})
     print("Saved to", OUT)
+
+
+def record_cosmos(api, recorded):
+    """The zoomed-out views: the solar system every 30 minutes, half a day either side (the orbits
+    once), and each satellite's orbit from the moment of recording."""
+    stamp = lambda t: t.strftime("%Y-%m-%dT%H:%M:%SZ")
+    first = api("desk/sky/system?utc=" + stamp(recorded))
+    frames = []
+    t = recorded - timedelta(hours=13)
+    while t <= recorded + timedelta(hours=13, minutes=30):
+        r = api("desk/sky/system?utc=" + stamp(t))
+        frames.append({"ms": int(t.timestamp() * 1000), "earth": r["earth"], "moon": r["moon"],
+                       "bodies": [[b["body"], b["xyz"]] for b in r["bodies"]]})
+        t += timedelta(minutes=30)
+    save("system.json", {"bodies": [{k: b[k] for k in ("body", "name", "radiusKm")} for b in first["bodies"]],
+                         "orbits": first["orbits"], "frames": frames})
+    save("orbits.json", api("desk/sky/orbits?utc=" + stamp(recorded)))
+
+
+def record_cosmos_only(key):
+    """Adds the zoomed-out views to the recording already in docs/demo/data, at its moment."""
+    api = lambda path, body=None, **kw: call("/r/main/api/" + path, body, key, **kw)
+    with open(os.path.join(OUT, "meta.json"), encoding="utf-8") as f:
+        recorded = datetime.fromtimestamp(json.load(f)["recordedMs"] / 1000, timezone.utc)
+    api("desk/set", {"satellitesEnabled": True, "weatherEnabled": False, "mapTilesEnabled": False, "aircraftEnabled": False})
+    print("Waiting for the satellite orbits…")
+    wait_for("satellite orbits", lambda: api("desk/sky/orbits")["satellites"], 180)
+    record_cosmos(api, recorded)
+    print("Saved the zoomed-out views to", OUT)
 
 
 def shrink_pictures(width=360):

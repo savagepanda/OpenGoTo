@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using OpenGoTo.Core.Phone;
@@ -57,14 +58,17 @@ public static class MoversApi
                 return Results.Json(new { now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), movers = s.SkyMovers() }, Json);
             });
         });
-        // Each satellite's orbit for the zoomed-out Earth view (about 300 KB for the whole list).
-        desk.MapGet("/sky/orbits", (HttpContext c, CancellationToken _) =>
+        // Each satellite's orbit for the zoomed-out Earth view (about 300 KB for the whole list), one
+        // revolution from now, or from utc (the demo's recording asks for the moment it shows).
+        desk.MapGet("/sky/orbits", (HttpContext c, string? utc) =>
         {
             var rig = DeskApi.Of(c);
+            DateTime? from = DateTime.TryParse(utc, CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal, out var t)
+                ? t : null;
             return rig.Context.InvokeAsync(() => Results.Json(new
             {
                 now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
-                satellites = rig.Session.SatelliteOrbits(),
+                satellites = rig.Session.SatelliteOrbits(from),
             }, Json));
         });
         desk.MapPost("/follow", (HttpContext c, FollowRequest req) =>
