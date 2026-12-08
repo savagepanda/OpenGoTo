@@ -182,7 +182,7 @@ class CosmosView {
     if (!first) this.snapshot();
     this.level = level;
     const L = LEVELS[level];
-    this.cam.target = [0, 0, 0];
+    this.cam.target = [0, 0, 0]; this.pinned = false;
     this.cam.dist = fromBelow ? L.start : L.max * .7;
     this.startView();
     if (dist) this.cam.dist = clamp(dist, L.min * 2, L.max * .9); // arriving from the level above at the same scale
@@ -357,7 +357,8 @@ class CosmosView {
     if (level === "earth" || level === "system") this.drawStars(frameM);
     const info = level === "earth" ? this.drawEarthLevel(ms) : level === "system" ? this.drawSystemLevel(ms)
       : level === "stars" ? this.drawStarsLevel() : level === "galaxy" ? this.drawGalaxyLevel() : this.drawGalaxiesLevel();
-    if (level === "system" && this.system) this.drawHorizon(EQ_TO_ECL, this.system.earth, info);
+    if (level === "earth") this.drawHorizon(null, this.sitePos(ms), info, .1, p => hides(cam, [0, 0, 0], 1, p));
+    else if (level === "system" && this.system) this.drawHorizon(EQ_TO_ECL, this.system.earth, info, .2); // smaller among the planets, which crowd round it
     else if (DEEP[level]) this.drawHorizon(DEEP[level].m, DEEP[level].origin, info);
     this.drawLabels();
     this.drawHud(info);
@@ -393,9 +394,11 @@ class CosmosView {
     // The Moon first when it is further from the camera than the Earth, so the Earth covers it.
     const drawMoon = () => {
       if (!moon) return;
-      const r = this.shown(moon, moonR, 3);
+      const r = this.shown(moon, moonR, 3), up = this.isUp(sub(moon, site));
+      if (!up) { ctx.save(); ctx.globalAlpha *= .35; }
       const s = drawSphere(ctx, cam, moon, r, sunDir, "rgb(190,186,175)", "rgba(10,10,14,.92)");
-      if (s) this.hit(s, { id: "Moon", name: "Moon" }, 15, "The Moon");
+      if (!up) ctx.restore();
+      if (s) this.hit(s, { id: "Moon", name: "Moon" }, 15, up ? "The Moon" : "The Moon (below the horizon)", up ? COLORS.label : COLORS.dim);
     };
     const moonFar = moon && len(sub(moon, cam.pos)) > len(cam.pos);
     if (moonFar) drawMoon();
@@ -445,7 +448,7 @@ class CosmosView {
       // A satellite in the field: it lights up.
       for (const s of sats) if (s.now && b.field && sepDeg(b.eq, sub(s.now, site)) <= b.field / 2) { s.inField = true; info.lines.push(`${s.name} is in the field now`); }
     } else info.lines.push("Connect the telescope to see where it points.");
-    this.drawSatellites(sats, earthHides);
+    this.drawSatellites(sats, earthHides, site);
     info.title = `Earth · seen from ${fmt((len(cam.pos) - 1) * EARTH_KM)} km above it`;
     return info;
   }
@@ -503,17 +506,19 @@ class CosmosView {
       this.polyline(s.pts, p => earthHides(p) === behind);
     }
   }
-  drawSatellites(sats, earthHides) {
+  drawSatellites(sats, earthHides, site) {
     const ctx = this.ctx, cam = this.cam;
     for (const s of sats) {
       if (!s.now || earthHides(s.now)) continue;
       const p = cam.project(s.now);
       if (!p) continue;
-      const r = s.inField ? 4 : s.named ? 3 : 1.3;
+      const r = s.inField ? 4 : s.named ? 3 : 1.3, up = this.isUp(sub(s.now, site));
       ctx.fillStyle = s.inField ? COLORS.scope : s.named ? COLORS.sat : "rgba(170,200,255,.55)";
+      if (!up) { ctx.save(); ctx.globalAlpha *= .3; }
       ctx.beginPath(); ctx.arc(p[0], p[1], r, 0, Math.PI * 2); ctx.fill();
+      if (!up) ctx.restore();
       this.hits.push({ x: p[0], y: p[1], r: 8, id: s.id, name: s.name });
-      if (s.named || s.inField) this.labels.push({ text: s.name, x: p[0], y: p[1], offset: 6, color: s.inField ? COLORS.scope : COLORS.sat, size: 11, priority: 50 });
+      if (s.named || s.inField) this.labels.push({ text: s.name, x: p[0], y: p[1], offset: 6, color: s.inField ? COLORS.scope : up ? COLORS.sat : COLORS.dim, size: 11, priority: up ? 50 : 40 });
     }
   }
 
@@ -918,7 +923,7 @@ class CosmosView {
   /** Whether a direction among the stars is above the site's horizon (and skyline) at the time shown: what the telescope can reach. */
   isUp(v) {
     if (!this.hzM || this.opts.horizonDome === false) return true;
-    const h = M.apply(this.hzM, v), alt = Math.asin(clamp(h[2], -1, 1)) / D2R;
+    const h = unit(M.apply(this.hzM, v)), alt = Math.asin(clamp(h[2], -1, 1)) / D2R;
     return alt > this.skylineAt(Math.atan2(h[0], h[1]) / D2R);
   }
   /**
@@ -926,10 +931,10 @@ class CosmosView {
    * the Earth is too close to it to tell apart): its rim follows the horizon or the skyline, with the
    * compass points on it and the zenith above. Everything inside it, out to any distance, is up.
    */
-  drawHorizon(frameM, apex, info) {
+  drawHorizon(frameM, apex, info, size = .3, hidden = () => false) {
     if (!this.hzM || this.opts.horizonDome === false) return;
-    const ctx = this.ctx, cam = this.cam, c = COLORS.horizon;
-    const R = len(sub(cam.pos, apex)) * (frameM === EQ_TO_ECL ? .2 : .3); // smaller among the planets, which crowd round it
+    const ctx = this.ctx, cam = this.cam, c = COLORS.horizon, shown = p => !hidden(p);
+    const R = len(sub(cam.pos, apex)) * size;
     const at = (alt, az) => { const e = M.applyT(this.hzM, M.hzVector(alt, az)); return add(apex, mul(frameM ? rows(frameM, e) : e, R)); };
     const rim = [];
     for (let az = 0; az <= 360; az += 4) rim.push(at(this.skylineAt(az), az));
@@ -937,25 +942,25 @@ class CosmosView {
     // Stacked rings, the rim and then every 15° up, shaded so that the dome brightens towards the zenith.
     const ring = k => Array.from({ length: 91 }, (_, i) => { const az = i * 4, lo = this.skylineAt(az); return at(lo + (90 - lo) * k, az); });
     for (let k = 0; k < 1; k += 1 / 6) {
-      const qs = ring(k).map(p => cam.project(p));
-      if (qs.some(q => !q)) continue;
+      const pts = ring(k), qs = pts.map(p => cam.project(p));
+      if (qs.some(q => !q) || pts.some(hidden)) continue;
       ctx.fillStyle = `rgba(${c},.045)`; ctx.beginPath();
       qs.forEach((q, i) => i ? ctx.lineTo(q[0], q[1]) : ctx.moveTo(q[0], q[1])); ctx.closePath(); ctx.fill();
     }
     ctx.lineWidth = 1;
     ctx.strokeStyle = `rgba(${c},.24)`;
-    for (const k of [1 / 3, 2 / 3]) this.polyline(ring(k), () => true);
-    for (let az = 0; az < 360; az += 30) this.polyline(Array.from({ length: 31 }, (_, i) => at(this.skylineAt(az) + (90 - this.skylineAt(az)) * i / 30, az)), () => true);
+    for (const k of [1 / 3, 2 / 3]) this.polyline(ring(k), shown);
+    for (let az = 0; az < 360; az += 30) this.polyline(Array.from({ length: 31 }, (_, i) => at(this.skylineAt(az) + (90 - this.skylineAt(az)) * i / 30, az)), shown);
     ctx.strokeStyle = `rgba(${c},.6)`; ctx.lineWidth = 1.4;
-    this.polyline(rim, () => true);
+    this.polyline(rim, shown);
     ctx.setLineDash([3, 4]); ctx.strokeStyle = `rgba(${c},.5)`;
-    this.polyline([apex, at(90, 0)], () => true);
+    this.polyline(Array.from({ length: 21 }, (_, i) => at(90, 0).map((x, j) => apex[j] + (x - apex[j]) * i / 20)), shown);
     ctx.restore();
     for (const [name, az] of [["N", 0], ["E", 90], ["S", 180], ["W", 270]]) {
-      const q = cam.project(at(this.skylineAt(az), az));
+      const p = at(this.skylineAt(az), az), q = !hidden(p) && cam.project(p);
       if (q) this.labels.push({ text: name, x: q[0], y: q[1], offset: 3, color: `rgb(${c})`, size: 11, priority: 75 });
     }
-    const z = cam.project(at(90, 0));
+    const z = !hidden(at(90, 0)) && cam.project(at(90, 0));
     if (z) this.labels.push({ text: "Your zenith", x: z[0], y: z[1], offset: 4, color: `rgb(${c})`, size: 11, priority: 74 });
     info.lines.push(`Green dome: your sky ${this.sky.horizon && this.opts.skyline !== false ? "above your skyline" : "above the horizon"} at the time shown; what is outside it is below the horizon and dimmed`);
   }
@@ -1094,9 +1099,18 @@ class CosmosView {
         return;
       }
       this.cam.dist = d;
+      // Zooming in heads for where you are (the Earth, or the Sun beyond the solar system), so that it ends at
+      // the level below; unless something was double-clicked to circle round instead.
+      const home = !out && !this.pinned && this.home();
+      if (home) this.cam.target = add(this.cam.target, mul(sub(home, this.cam.target), .22));
       this.dirty = true;
     }, { passive: false });
     el.addEventListener("contextmenu", e => e.preventDefault());
+  }
+  /** Where you are in the level: the Earth among the planets, the Sun further out (null in the Earth level, which circles the Earth). */
+  home() {
+    const id = LEVELS[this.level].id;
+    return id === "system" ? this.system && this.system.earth : DEEP[id] ? DEEP[id].origin : null;
   }
   nearest(p) {
     let best = null, bd = 1e9;
@@ -1118,7 +1132,7 @@ class CosmosView {
     }
     if (!p) return;
     const keep = this.cam.pos;
-    this.cam.target = p;
+    this.cam.target = p; this.pinned = !(id === "Sun" && DEEP[level]) && !(id === "Earth" && level === "system");
     this.cam.dist = Math.max(LEVELS[this.level].min * 2, Math.min(this.cam.dist, len(sub(keep, p))));
     this.dirty = true;
   }

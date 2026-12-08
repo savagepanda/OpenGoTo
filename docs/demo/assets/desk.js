@@ -390,11 +390,13 @@ function applyOptions() {
   document.querySelectorAll("#viewFly [data-opt]").forEach(cb => cb.checked = !!opts[cb.dataset.opt]);
   $("map").hidden = !opts.map || cosmos.active;
   $("zoomOutBtn").disabled = !opts.cosmos;
+  $("horizonBtn").setAttribute("aria-pressed", String(opts.horizonDome !== false));
   sky.setOptions(opts);
   cosmos.setOptions(opts);
   if (S) { lastMoverOptions = null; renderMovers(); }
 }
 document.querySelectorAll("#viewFly [data-opt]").forEach(cb => cb.onchange = () => { opts[cb.dataset.opt] = cb.checked; applyOptions(); });
+$("horizonBtn").onclick = () => { opts.horizonDome = opts.horizonDome === false; applyOptions(); };
 $("resetZoom").onclick = () => cosmos.active ? cosmos.reset() : sky.resetCamera();
 $("zoomOutBtn").onclick = () => { closeFlyouts(); cosmos.enter(0); };
 
@@ -983,7 +985,7 @@ const sky = new SkyView({
 const cosmos = new CosmosView({
   sky, canvas: $("cosmos"), crumbs: $("cosmosCrumbs"), area: $("skyArea"), api,
   onSelect: id => /^(sat|ac):/.test(id) ? pickMover(id) : pickObject(id),
-  onActive: on => { $("map").hidden = on || !opts.map; },
+  onActive: on => { $("map").hidden = on || !opts.map; $("horizonBtn").hidden = !on; },
 });
 // Scrolling out past the widest sky fills a bar; once full, the sky gives way to the Earth.
 let hintTimer = 0;
