@@ -161,6 +161,8 @@ One server can drive several telescopes: add one per mount on the server page an
 
 **Share activity** (in the browser UI's **View** menu, off until each owner turns it on) lets the telescopes see each other. The telescopes that share it stand beside yours in the Sky view, each with its tube and beam in its own colour, and a ring in that colour marks where each one points, with its name and what it is on: *On M 31*, *Slewing to Saturn*, *Following ISS*, or the object it is near. A dashed ring means that telescope isn't aligned, so it may point elsewhere. Click a ring to select what it is on, or right-click to GoTo the same object (or exactly where it points), follow the same satellite, or look there. Only where a telescope points and what it is on are shared, never its key; a telescope that doesn't share is neither shown to the others nor shown them.
 
+![A star party in the Sky view: three telescopes side by side, each beam in its own colour, with rings marking Sam's 8SE on Aldebaran, Club CPC 11 on Saturn and this telescope on the Orion Nebula](docs/screenshots/star-party.webp)
+
 The server must be able to reach every mount, so:
 
 - **Evolution WiFi:** out of the box (Celestron's **Direct Connect**) every Evolution makes its own `CELESTRON-xx` WiFi network at the same address (`1.2.3.4`), and a computer can only join one of them. Bring a travel router, put the server on it, and switch each mount onto it. Celestron calls this **Access Point mode**: the mount joins your access point.
