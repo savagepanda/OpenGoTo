@@ -138,6 +138,8 @@ falls inside it, and how wide it is at the target's distance.
   takes the time, pointing, selection and night mode from the `Sky` instance, which gets small hooks
   for these rather than being restructured.
 - **Getting there:**
+  - **View → Zoom out into space** (`data-opt="cosmos"`, on by default) turns it on. With it off, the
+    wheel stops at 120° as before and the breadcrumb is hidden.
   - Wheel out past 120° in the Sky view to go to the Earth level.
   - Inside, zooming out past a level's range cross-fades to the next level, and zooming in goes back
     down, as far as the field.
@@ -162,8 +164,9 @@ falls inside it, and how wide it is at the target's distance.
   are drawn in their colours from the same point.
 
 ### 7. View menu and docs
-- `desk.html`: in the View flyout, a **Zoom out** button (goes to the Earth level) and a **True
-  scale** check (`data-opt="trueScale"`). "Camera frame" becomes **Field of view** (§3); it keeps
+- `desk.html`: in the View flyout, a **Zoom out into space** check (`data-opt="cosmos"`, on by
+  default), a **Zoom out** button (goes to the Earth level) and a **True scale** check
+  (`data-opt="trueScale"`). "Camera frame" becomes **Field of view** (§3); it keeps
   `data-opt="cameraFrame"` so saved view options still apply. Load `cosmos.js` after `sky.js`.
 - `docs/help`: a "Zooming out" section, with a screenshot of each level.
 - `README.md`: a line under Sky view.
