@@ -503,8 +503,8 @@ class SkyView {
 
   async load() {
     const cat = await this.api("desk/sky/catalog");
-    this.objects = cat.objects.map(([id, name, kind, ra, dec, mag, messier, starName, distLy, bv]) => ({
-      id, name, kind, ra, dec, mag, messier, starName, distLy, bv, isStar: kind === "Star" || kind === "DoubleStar", v: eqVector(ra, dec),
+    this.objects = cat.objects.map(([id, name, kind, ra, dec, mag, messier, starName, distLy, bv, sizeArcmin]) => ({
+      id, name, kind, ra, dec, mag, messier, starName, distLy, bv, sizeArcmin, isStar: kind === "Star" || kind === "DoubleStar", v: eqVector(ra, dec),
       sortMag: mag ?? 99,
     })).sort((a, b) => b.sortMag - a.sortMag); // faint first, so bright objects are drawn on top
     for (const o of this.objects) this.byId.set(o.id, o);

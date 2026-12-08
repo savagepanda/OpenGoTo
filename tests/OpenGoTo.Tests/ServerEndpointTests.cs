@@ -125,7 +125,7 @@ public sealed class ServerEndpointTests : IAsyncLifetime
         // Catalogue rows carry the distance and colour on the end.
         var vega = (await GetJsonAsync("api/desk/sky/catalog")).GetProperty("objects").EnumerateArray()
             .Single(r => r[1].GetString() == "Vega");
-        Assert.Equal(10, vega.GetArrayLength());
+        Assert.Equal(11, vega.GetArrayLength());
         Assert.InRange(vega[8].GetDouble(), 24.5, 25.5);
     }
 

@@ -18,6 +18,10 @@ The constellation of each star without a Bayer letter or Flamsteed number was lo
 
 The stars' distances are worked out from their parallaxes in the Hipparcos new reduction (van Leeuwen 2007, *Validation of the new Hipparcos reduction*, A&A 474, 653), via VizieR catalogue I/311, and matched to the Bright Star Catalogue through the HD numbers of the original Hipparcos catalogue (ESA 1997, *The Hipparcos and Tycho Catalogues*, ESA SP-1200), via VizieR catalogue I/239. Their B−V colours come from the Bright Star Catalogue (V/50). Both are freely distributed by the CDS.
 
+### Distances to the Messier and Caldwell objects: `data/distances.csv`, merged into `catalog.csv`
+
+Hand-compiled and rounded from the literature (facts, not a copied work): the globular clusters' from Harris (1996), *A Catalog of Parameters for Globular Clusters in the Milky Way* (AJ 112, 1487), 2010 edition; the Large Magellanic Cloud's from Pietrzyński et al. (2019, Nature 567, 200) and the Small's from Graczyk et al. (2020, ApJ 904, 13); the rest as commonly cited, from Cepheid, tip-of-the-red-giant-branch and redshift distances for galaxies and Gaia parallaxes for the nearer clusters and nebulae.
+
 ### Natural Earth: `src/OpenGoTo.Core/Data/coastlines.txt`
 
 The coastlines of the globe are made with [Natural Earth](https://www.naturalearthdata.com) (1:110m coastlines), free vector and raster map data in the public domain, simplified to 0.1° by `tools/build_coastlines.py`.

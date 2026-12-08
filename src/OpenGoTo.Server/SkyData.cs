@@ -50,7 +50,7 @@ public static class SkyData
     private static readonly Lock Gate = new();
 
     /// <summary>
-    /// Fixed objects as rows [id, name, kind, raHours, decDeg, mag, messier, starName, distLy, bv], RA/Dec of
+    /// Fixed objects as rows [id, name, kind, raHours, decDeg, mag, messier, starName, distLy, bv, sizeArcmin], RA/Dec of
     /// date, rounded to ~1″; and the constellation figures as flat [ra, dec, ra, dec, ...] lines.
     /// </summary>
     private static object Catalog(ObjectCatalog catalog)
@@ -68,7 +68,7 @@ public static class SkyData
                 var eq = Transforms.PrecessFromJ2000(o.J2000, now);
                 rows.Add([o.Id, o.Name, o.Kind.ToString(), Math.Round(eq.RaHours, 6), Math.Round(eq.DecDeg, 5),
                     o.Magnitude is { } m ? Math.Round(m, 2) : null, messier, starName,
-                    o.DistanceLy is { } d ? Math.Round(d, d < 100 ? 2 : 0) : null, o.ColorIndex]);
+                    o.DistanceLy is { } d ? Math.Round(d, d < 100 ? 2 : 0) : null, o.ColorIndex, o.SizeArcmin]);
             }
             var lines = Constellations.All.SelectMany(f => f.Lines).Select(strip => strip.SelectMany(p =>
             {

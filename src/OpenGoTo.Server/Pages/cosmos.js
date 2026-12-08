@@ -7,6 +7,9 @@
 //   Solar system - the Sun, the planets on their orbits, the Moon round the Earth; frame: ecliptic (z north).
 //   Stars        - the naked-eye stars round the Sun at their Hipparcos distances (light-years), with the
 //                  constellation figures in 3D; frame: equator of date (z north).
+//   Milky Way    - a model of the galaxy (thousand light-years) with the clusters, nebulae and Magellanic
+//                  Clouds at their catalogue distances; frame: galactic, the centre at the origin.
+//   Galaxies     - the galaxies with a known distance round ours (million light-years); frame: supergalactic.
 // In the first two the background is the real sky at infinity, so the beam runs to the star it points at.
 // Equator of date stands in for J2000 here: they differ by 0.4°, too little to see at these scales.
 
@@ -35,6 +38,14 @@ function basis(n) {
 const OBLIQUITY = 23.4392911;
 const EQ_TO_ECL = [[1, 0, 0], [0, cosD(OBLIQUITY), sinD(OBLIQUITY)], [0, -sinD(OBLIQUITY), cosD(OBLIQUITY)]];
 const ECL_TO_EQ = transpose(EQ_TO_ECL);
+// Galactic (x towards the centre, z the north galactic pole) and supergalactic, as Core's SkyFrames.
+const EQ_TO_GAL = [[-0.0548755604, -0.8734370902, -0.4838350155], [0.4941094279, -0.4448296300, 0.7469822445],
+  [-0.8676661490, -0.1980763734, 0.4559837762]];
+const GAL_TO_SG = [[-0.7357425748, 0.6772612964, 0], [-0.0745537783, -0.0809914713, 0.9939225904],
+  [0.6731453021, 0.7312711658, 0.1100812622]];
+const EQ_TO_SG = EQ_TO_GAL.map((_, i) => [0, 1, 2].map(j => GAL_TO_SG[i][0] * EQ_TO_GAL[0][j] + GAL_TO_SG[i][1] * EQ_TO_GAL[1][j] + GAL_TO_SG[i][2] * EQ_TO_GAL[2][j]));
+/** The Sun in the Milky Way (thousand light-years from the centre; a little north of the plane). */
+const SUN_GAL = [-26.7, 0, .065];
 const EARTH_KM = 6371, AU_KM = 149597870.7, C_KM_S = 299792.458, EARTH_RADII_PER_AU = AU_KM / EARTH_KM;
 const MOON_KM = 1737.4;
 
@@ -95,7 +106,22 @@ const LEVELS = [
   { id: "earth", name: "Earth", min: 1.5, max: 120, start: 6 },
   { id: "system", name: "Solar system", min: .02, max: 90, start: 3.2 },
   { id: "stars", name: "Stars", min: 1, max: 4000, start: 22 },
+  { id: "galaxy", name: "Milky Way", min: .3, max: 700, start: 40 },     // thousand light-years
+  { id: "galaxies", name: "Galaxies", min: .03, max: 1200, start: 6 },   // million light-years
 ];
+/** Where a deep level's objects are: its frame (from the equator), where the beam starts, and its unit in light-years. */
+const DEEP = {
+  stars: { m: null, origin: [0, 0, 0], unit: 1 },
+  galaxy: { m: EQ_TO_GAL, origin: SUN_GAL, unit: 1e3 },
+  galaxies: { m: EQ_TO_SG, origin: [0, 0, 0], unit: 1e6 },
+};
+const KIND_COLORS = {
+  GlobularCluster: [255, 214, 140], OpenCluster: [150, 200, 255], ClusterNebula: [255, 150, 190], Nebula: [255, 140, 180],
+  PlanetaryNebula: [120, 230, 210], SupernovaRemnant: [255, 170, 120], DarkNebula: [150, 150, 160], Galaxy: [230, 220, 255],
+};
+// Named groups and clusters of galaxies, labelled at one of their members.
+const GROUPS = [["Virgo cluster", "M 87"], ["Coma cluster", "C 35"], ["Perseus cluster", "C 24"], ["M81 group", "M 81"],
+  ["Sculptor group", "C 65"], ["Leo triplet", "M 66"], ["Local Group", "M 31"]];
 const LY_AU = 63241.08, PC_LY = 3.26156, SUN_ABS_MAG = 4.83;
 
 /** A star's colour from its B−V colour index: blue-white to red. */
@@ -111,11 +137,19 @@ function starColor(bv) {
   return BV_COLORS[BV_COLORS.length - 1][1];
 }
 /** "25 ly", "1,300 ly", or in AU when under a twentieth of a light-year. */
-function lyText(ly) { return ly < .05 ? `${fmt(ly * LY_AU)} AU` : `${fmt(ly)} ly`; }
-/** When the light now arriving left: "in 2001", "1,300 years ago". */
+function lyText(ly) {
+  return ly < .05 ? `${fmt(ly * LY_AU)} AU` : ly < 1e6 ? `${fmt(sig3(ly))} ly` : `${fmt(sig3(ly / 1e6))} million ly`;
+}
+/** Three significant figures past a thousand: distances aren't known better ("23,200", not "23,157"). */
+function sig3(x) { if (x < 1000) return x; const k = Math.pow(10, Math.floor(Math.log10(x)) - 2); return Math.round(x / k) * k; }
+/** When the light now arriving left: "in 2001", "1,300 years ago", "2.5 million years ago". */
 function lightLeft(ly) {
   const year = new Date().getFullYear() - Math.round(ly);
-  return ly < 1 ? `${fmt(ly * 365.25)} days ago` : ly < 2000 ? `in ${year}` : `${fmt(ly)} years ago`;
+  return ly < 1 ? `${fmt(ly * 365.25)} days ago` : ly < 2000 ? `in ${year}` : ly < 1e6 ? `${fmt(sig3(ly))} years ago` : `${fmt(sig3(ly / 1e6))} million years ago`;
+}
+/** A small seeded random number generator, so the model galaxy is the same every time. */
+function seeded(seed) {
+  return () => { seed = (seed + 0x6D2B79F5) | 0; let t = Math.imul(seed ^ (seed >>> 15), 1 | seed); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
 }
 
 class CosmosView {
@@ -178,13 +212,17 @@ class CosmosView {
       const site = this.sitePos(this.sky.chartMs);
       const dir = b ? b.eq : site;
       this.cam.lookFrom(add(add(site, mul(dir, -.7)), mul(up, .35)));
-    } else if (LEVELS[this.level].id === "stars") {
-      // From the side of the beam, so its length shows; far enough out to take in the star it is on.
-      const dir = b ? b.eq : [1, 0, 0], side = unit(cross(dir, up)), t = b && this.starTarget(b);
-      this.cam.lookFrom(add(add(side, mul(dir, -.45)), mul(up, .4)));
-      if (t) {
-        this.cam.target = mul(dir, t.distLy / 2);
-        this.cam.dist = clamp(t.distLy * 1.4, this.cam.dist, LEVELS[this.level].max * .8);
+    } else if (DEEP[LEVELS[this.level].id]) {
+      // From the side of the beam, so its length shows; far enough out to take in what it is on. The
+      // Milky Way from higher up, to see its disc.
+      const id = LEVELS[this.level].id, f = DEEP[id], L = LEVELS[this.level];
+      const dir = b ? (f.m ? rows(f.m, b.eq) : b.eq) : [1, 0, 0], side = unit(cross(dir, up)), t = b && this.target(b);
+      this.cam.lookFrom(add(add(side, mul(dir, -.45)), mul(up, id === "galaxy" ? 1 : .4)));
+      this.cam.target = f.origin;
+      const d = t && t.distLy / f.unit;
+      if (d && d < L.max * .6 && d * 1.4 > L.min) {
+        this.cam.target = add(f.origin, mul(dir, d / 2));
+        this.cam.dist = clamp(d * 1.4, this.cam.dist, L.max * .8);
       }
     } else {
       const sys = this.system, earth = sys ? sys.earth : [1, 0, 0], dir = b ? rows(EQ_TO_ECL, b.eq) : [0, 1, 0];
@@ -297,7 +335,7 @@ class CosmosView {
     if (!this.active) return;
     requestAnimationFrame(tt => this.frame(tt));
     const ms = this.sky.chartMs, id = LEVELS[this.level].id;
-    if (id !== "stars" && (!this.system || Math.abs(ms - this.systemMs) > (id === "earth" ? 6e5 : 6 * 3.6e6))) this.fetchSystem(ms);
+    if ((id === "earth" || id === "system") && (!this.system || Math.abs(ms - this.systemMs) > (id === "earth" ? 6e5 : 6 * 3.6e6))) this.fetchSystem(ms);
     if (id === "earth" && this.opts.satellites !== false && Date.now() - this.orbitsAt > 10 * 60e3) this.fetchOrbits();
     if (id === "earth" && !this.coast) this.fetchCoast();
     // The Earth turns, the Moon and satellites move, the beam eases: draw a few times a second, more while dragging.
@@ -314,8 +352,9 @@ class CosmosView {
     cam.update(w, h);
     this.hits = []; this.labels = [];
     const level = LEVELS[this.level].id, frameM = level === "earth" ? null : EQ_TO_ECL;
-    if (level !== "stars") this.drawStars(frameM);
-    const info = level === "earth" ? this.drawEarthLevel(ms) : level === "system" ? this.drawSystemLevel(ms) : this.drawStarsLevel();
+    if (level === "earth" || level === "system") this.drawStars(frameM);
+    const info = level === "earth" ? this.drawEarthLevel(ms) : level === "system" ? this.drawSystemLevel(ms)
+      : level === "stars" ? this.drawStarsLevel() : level === "galaxy" ? this.drawGalaxyLevel() : this.drawGalaxiesLevel();
     this.drawLabels();
     this.drawHud(info);
     if (this.fade) {
@@ -575,15 +614,183 @@ class CosmosView {
     return this.stars3d = { list, figures };
   }
 
-  /** The star the beam is on, if its distance is known: what it is on, else the brightest star in its field. */
-  starTarget(b) {
+  /** Every catalogue object with a known distance: stars, and the Messier and Caldwell objects. */
+  withDistance() {
+    if (this.distFrom !== this.sky.objects) { this.distFrom = this.sky.objects; this.distList = (this.sky.objects || []).filter(o => o.distLy > 0); }
+    return this.distList;
+  }
+  /** Where an object with a distance is in a deep level's frame and units. */
+  place(id, o) { const f = DEEP[id]; return add(f.origin, mul(f.m ? rows(f.m, o.v) : o.v, o.distLy / f.unit)); }
+
+  /**
+   * What the beam is on, if its distance is known: what it is on, else the brightest object with a
+   * distance in its field or that the beam falls within. Null for a planet, or for something whose
+   * distance isn't known.
+   */
+  target(b) {
     const byId = this.sky.byId, on = b.on && byId && byId.get(b.on.id);
     if (on && on.distLy > 0) return on;
-    if (b.on && (this.inSolarSystem(b.on) || !(on && on.isStar))) return null; // a planet, or a galaxy behind the field's stars
-    const space = this.starsInSpace(), half = Math.max((b.field || 0) / 2, .1);
+    if (b.on && (this.inSolarSystem(b.on) || !(on && on.isStar))) return null;
+    // In the field, or the beam within the object's own extent (it may be inside a big galaxy or nebula).
+    const half = Math.max((b.field || 0) / 2, .1);
     let best = null;
-    for (const s of space ? space.list : []) if (sepDeg(b.eq, s.o.v) <= half && (!best || s.o.mag < best.mag)) best = s.o;
+    for (const o of this.withDistance()) {
+      if (sepDeg(b.eq, o.v) <= Math.max(half, (o.sizeArcmin || 0) / 120) && (!best || (o.mag ?? 99) < (best.mag ?? 99))) best = o;
+    }
     return best;
+  }
+
+  /**
+   * A deep level's beam from the Sun (or the Milky Way) to what it is on, with the field's footprint there,
+   * and the selected object's dashed line; says how far and how wide in `info`.
+   */
+  deepBeam(id, info, b, t) {
+    const f = DEEP[id], none = () => false, cam = this.cam, sky = this.sky, sel = sky.selected;
+    const dirOf = v => f.m ? rows(f.m, v) : v, far = Math.max(len(sub(cam.pos, f.origin)) * 3, LEVELS[this.level].min * 100);
+    const selObj = sel && sky.byId && sky.byId.get(sel.id);
+    if (sel && sel.ra != null && !(t && t.id === sel.id) && !(b && b.on && b.on.id === sel.id)) {
+      const known = selObj && selObj.distLy > 0;
+      this.drawRay(f.origin, dirOf(M.eqVector(sel.ra, sel.dec)), known ? selObj.distLy / f.unit : far, none, COLORS.sel, 1.4, [6, 5]);
+    }
+    if (!b) { info.lines.push("Connect the telescope to see where it points."); return; }
+    const dir = dirOf(b.eq);
+    this.drawBeam(f.origin, { ...b, eq: dir }, t ? t.distLy / f.unit : far, none);
+    if (!t) {
+      info.lines.push(!b.on ? "Telescope pointing where nothing with a known distance is in its field"
+        : `Telescope on ${b.on.name}: ${this.inSolarSystem(b.on) ? "in the solar system, far too close to tell apart from the Sun here" : "its distance isn't in the catalogue, so the beam runs on"}`);
+      return;
+    }
+    const end = add(f.origin, mul(dir, t.distLy / f.unit));
+    if (id !== "stars" || !t.isStar) { // the Stars level rings its own stars
+      const q = cam.project(end);
+      if (q) {
+        this.ctx.strokeStyle = COLORS.scope; this.ctx.lineWidth = 1.3;
+        this.ctx.beginPath(); this.ctx.arc(q[0], q[1], 6, 0, Math.PI * 2); this.ctx.stroke();
+        this.labels.push({ text: `${t.messier || t.name} · ${lyText(t.distLy)}`, x: q[0], y: q[1], offset: 9, color: COLORS.scope, size: 12, priority: 95 });
+      }
+    }
+    info.lines.push(`Telescope on ${t.name}, ${lyText(t.distLy)} away: the light you see left it ${lightLeft(t.distLy)}`);
+    if (b.field) {
+      const across = 2 * t.distLy * Math.tan(b.field / 2 * D2R);
+      this.drawFootprint(end, dir, across / 2 / f.unit, none);
+      const size = t.sizeArcmin > 0 ? `; ${t.name} is about ${lyText(2 * t.distLy * Math.tan(t.sizeArcmin / 120 * D2R))} across` : "";
+      info.lines.push(`Field ${M.fieldText(b.field)}: ${lyText(across)} across at ${t.name}'s distance${size}`);
+    }
+  }
+
+  /** The objects with a distance that `keep` takes, as dots (galaxies at their true size, at least a dot), labelled and pickable. */
+  drawPlaced(id, t, keep) {
+    const ctx = this.ctx, cam = this.cam, f = DEEP[id], sel = this.sky.selected;
+    for (const o of this.withDistance()) {
+      if (!keep(o)) continue;
+      const q = cam.project(this.place(id, o));
+      if (!q || q[0] < -40 || q[1] < -40 || q[0] > this.w + 40 || q[1] > this.h + 40) continue;
+      const c = KIND_COLORS[o.kind] || [200, 200, 210], mine = t && t.id === o.id, isSel = sel && sel.id === o.id;
+      let r = o.messier ? 2.2 : 1.6;
+      if (o.kind === "Galaxy" && o.sizeArcmin > 0) {
+        const px = o.distLy * Math.tan(o.sizeArcmin / 120 * D2R) / f.unit * cam.f / q[2];
+        if (px > 2.5) {
+          const g = ctx.createRadialGradient(q[0], q[1], 0, q[0], q[1], px);
+          g.addColorStop(0, `rgba(${c.join(",")},.75)`); g.addColorStop(.35, `rgba(${c.join(",")},.3)`); g.addColorStop(1, `rgba(${c.join(",")},0)`);
+          ctx.fillStyle = g; ctx.beginPath(); ctx.arc(q[0], q[1], px, 0, Math.PI * 2); ctx.fill();
+        }
+        r = Math.max(r, Math.min(px * .25, 4));
+      }
+      ctx.fillStyle = `rgb(${c.join(",")})`; ctx.beginPath(); ctx.arc(q[0], q[1], r, 0, Math.PI * 2); ctx.fill();
+      if (isSel && !mine) { ctx.strokeStyle = COLORS.sel; ctx.lineWidth = 1.2; ctx.beginPath(); ctx.arc(q[0], q[1], r + 4, 0, Math.PI * 2); ctx.stroke(); }
+      this.hits.push({ x: q[0], y: q[1], r: Math.max(5, r), id: o.id, name: o.name });
+      if (!mine) this.labels.push({ text: isSel ? `${o.messier || o.name} · ${lyText(o.distLy)}` : o.messier || o.name, x: q[0], y: q[1], offset: r + 4,
+        color: isSel ? COLORS.sel : COLORS.dim, size: isSel ? 12 : 10.5, priority: isSel ? 90 : (o.messier ? 30 : 20) - (o.mag ?? 12) });
+    }
+  }
+
+  // --- the Milky Way ----------------------------------------------------------------------------------------
+
+  /**
+   * A model of the galaxy (thousand light-years, galactic frame, its centre at the origin): four trailing
+   * log-spiral arms with a 12° pitch, the Sun between two of them, a smooth disc, the bar (27° from the
+   * Sun's line to the centre) and the bulge. Seeded, so it is the same every time.
+   */
+  galaxyModel() {
+    if (this.galaxyPts) return this.galaxyPts;
+    const rnd = seeded(20261208), gauss = () => { let u = 0; for (let i = 0; i < 4; i++) u += rnd(); return (u - 2) * 1.73; };
+    const pts = [], pitch = Math.tan(12 * D2R), r0 = 22.6; // an arm crosses the Sun's side at 22.6 kly, the next out at 31.6
+    const put = (x, y, z, c, a) => pts.push({ p: [x, y, z], c: `rgba(${c.join(",")},${a})` });
+    for (let i = 0; i < 16000; i++) {
+      const k = i % 4, r = 4 + 46 * Math.pow(rnd(), .8);
+      const psi = Math.PI + k * Math.PI / 2 + Math.log(r / r0) / pitch + gauss() * .1, rr = r + gauss() * 1.1;
+      put(rr * Math.cos(psi), rr * Math.sin(psi), gauss() * .35, rnd() < .12 ? [255, 160, 195] : [165, 190, 255], .3);
+    }
+    for (let i = 0; i < 7000; i++) {
+      const r = -11 * Math.log(1 - rnd() * .985), a = rnd() * Math.PI * 2;
+      put(r * Math.cos(a), r * Math.sin(a), gauss() * .6, [225, 215, 200], .2);
+    }
+    const bar = [-Math.cos(27 * D2R), Math.sin(27 * D2R)]; // its near end towards positive longitude
+    for (let i = 0; i < 3000; i++) {
+      const t = (rnd() * 2 - 1) * 15, w = gauss() * 2;
+      put(bar[0] * t - bar[1] * w, bar[1] * t + bar[0] * w, gauss() * .9, [255, 215, 160], .3);
+    }
+    for (let i = 0; i < 3000; i++) put(gauss() * 3, gauss() * 3, gauss() * 2.2, [255, 225, 170], .3);
+    return this.galaxyPts = pts;
+  }
+
+  drawGalaxyLevel() {
+    const ctx = this.ctx, cam = this.cam, info = { title: "Milky Way", lines: [] };
+    ctx.save(); ctx.globalCompositeOperation = "lighter";
+    for (const s of this.galaxyModel()) {
+      const q = cam.project(s.p);
+      if (!q || q[0] < 0 || q[1] < 0 || q[0] > this.w || q[1] > this.h) continue;
+      const r = clamp(70 / q[2], 1.2, 2.6);
+      ctx.fillStyle = s.c; ctx.fillRect(q[0] - r / 2, q[1] - r / 2, r, r);
+    }
+    ctx.restore();
+    const mark = (p, text, color, priority) => {
+      const q = cam.project(p);
+      if (!q) return;
+      ctx.fillStyle = color; ctx.beginPath(); ctx.arc(q[0], q[1], 3, 0, Math.PI * 2); ctx.fill();
+      this.labels.push({ text, x: q[0], y: q[1], offset: 6, color, size: 12, priority });
+    };
+    mark([0, 0, 0], "Centre (Sagittarius A*)", "rgb(255,225,170)", 85);
+    mark(SUN_GAL, "The Sun (and you)", "rgb(255,220,140)", 100);
+    const b = this.beam(), t = b && this.target(b);
+    this.drawPlaced("galaxy", t, o => !o.isStar && o.distLy >= 300 && o.distLy < 1e6); // the galaxies beyond are the next level
+    this.deepBeam("galaxy", info, b, t);
+    if (t && t.distLy > 300 && t.distLy < 3e5) {
+      const p = this.place("galaxy", t), z = p[2] * 1e3;
+      info.lines.push(`${t.messier || t.name} is ${lyText(Math.abs(z))} ${z >= 0 ? "north" : "south"} of the galaxy's plane, ${lyText(len(p) * 1e3)} from its centre`);
+    }
+    info.lines.push("The arms are a model, not a map; clusters, nebulae and the Magellanic Clouds are at their catalogue distances");
+    info.title = `The Milky Way · seen from ${lyText(len(cam.pos) * 1e3)} from its centre`;
+    return info;
+  }
+
+  // --- the galaxies round ours -----------------------------------------------------------------------------
+
+  drawGalaxiesLevel() {
+    const ctx = this.ctx, cam = this.cam, sky = this.sky, info = { title: "Galaxies", lines: [] };
+    // The Milky Way: its disc, 100,000 light-years across, in its own plane.
+    const centre = cam.project([0, 0, 0]);
+    if (centre) {
+      const ring = [];
+      for (let i = 0; i < 48; i++) { const a = i / 48 * Math.PI * 2; ring.push(cam.project(rows(GAL_TO_SG, [Math.cos(a) * .05, Math.sin(a) * .05, 0]))); }
+      if (ring.every(Boolean)) {
+        ctx.fillStyle = "rgba(200,190,255,.35)"; ctx.beginPath();
+        ring.forEach((q, i) => i ? ctx.lineTo(q[0], q[1]) : ctx.moveTo(q[0], q[1])); ctx.closePath(); ctx.fill();
+      }
+      ctx.fillStyle = "rgb(255,236,190)"; ctx.beginPath(); ctx.arc(centre[0], centre[1], 2.5, 0, Math.PI * 2); ctx.fill();
+      this.labels.push({ text: "The Milky Way (you)", x: centre[0], y: centre[1], offset: 6, color: "rgb(255,220,140)", size: 12, priority: 100 });
+    }
+    const b = this.beam(), t = b && this.target(b);
+    this.drawPlaced("galaxies", t, o => o.kind === "Galaxy");
+    for (const [name, id] of GROUPS) {
+      const o = sky.byId && sky.byId.get(id);
+      const q = o && o.distLy > 0 && cam.project(this.place("galaxies", o));
+      if (q) this.labels.push({ text: name, x: q[0], y: q[1] + 16, offset: 0, color: "rgba(170,185,220,.85)", size: 13, priority: 50 });
+    }
+    this.deepBeam("galaxies", info, b, t);
+    info.lines.push(`${this.withDistance().filter(o => o.kind === "Galaxy").length} galaxies with a known distance (the Messier and Caldwell ones), at their true size or at least a dot`);
+    info.title = `Galaxies round the Milky Way · seen from ${lyText(len(cam.pos) * 1e6)} away`;
+    return info;
   }
 
   drawStarsLevel() {
@@ -591,7 +798,7 @@ class CosmosView {
     const info = { title: "Stars", lines: [] };
     const space = this.starsInSpace();
     if (!space) { info.lines.push("The catalogue has no star distances: update the OpenGoTo server."); return info; }
-    const none = () => false, b = this.beam(), target = b && this.starTarget(b);
+    const b = this.beam(), target = b && this.target(b);
     const inField = new Set();
     if (b && b.field) for (const s of space.list) if (sepDeg(b.eq, s.o.v) <= b.field / 2) inField.add(s.o.id);
 
@@ -651,30 +858,12 @@ class CosmosView {
       this.labels.push({ text: "The Sun (and you)", x: sunP[0], y: sunP[1], offset: r + 4, color: "rgb(255,220,140)", size: 12, priority: 100 });
     }
 
-    // The selected object, if the beam isn't on it.
-    const far = Math.max(cam.dist * 3, 100), selObj = sel && sky.byId && sky.byId.get(sel.id);
-    if (sel && sel.ra != null && !(target && target.id === sel.id) && !(b && b.on && b.on.id === sel.id)) {
-      const known = selObj && selObj.distLy > 0;
-      this.drawRay([0, 0, 0], M.eqVector(sel.ra, sel.dec), known ? selObj.distLy : far, none, COLORS.sel, 1.4, [6, 5]);
+    // The beam, and the selected object's line if the beam isn't on it.
+    this.deepBeam("stars", info, b, target);
+    if (b && inField.size > (target && inField.has(target.id) ? 1 : 0)) {
+      const list = space.list.filter(s => inField.has(s.o.id)).sort((a, c) => a.o.distLy - c.o.distLy).slice(0, 5);
+      info.lines.push("In the field: " + list.map(s => `${s.o.name} ${lyText(s.o.distLy)}`).join(" · "));
     }
-
-    if (b) {
-      const length = target ? target.distLy : far;
-      this.drawBeam([0, 0, 0], b, length, none);
-      if (target) {
-        info.lines.push(`Telescope on ${target.name}, ${lyText(target.distLy)} away: the light you see left it ${lightLeft(target.distLy)}`);
-        if (b.field) {
-          const across = 2 * target.distLy * Math.tan(b.field / 2 * D2R);
-          this.drawFootprint(mul(b.eq, target.distLy), b.eq, across / 2, none);
-          info.lines.push(`Field ${M.fieldText(b.field)}: ${lyText(across)} across at ${target.name}'s distance`);
-        }
-      } else if (b.on) info.lines.push(`Telescope on ${b.on.name}: ${this.inSolarSystem(b.on) ? "in the solar system, too close to tell apart from the Sun here" : "its distance isn't in the catalogue, so the beam runs on"}`);
-      else info.lines.push("Telescope pointing between the stars: none with a known distance in its field");
-      if (inField.size > (target && inField.has(target.id) ? 1 : 0)) {
-        const list = space.list.filter(s => inField.has(s.o.id)).sort((a, c) => a.o.distLy - c.o.distLy).slice(0, 5);
-        info.lines.push("In the field: " + list.map(s => `${s.o.name} ${lyText(s.o.distLy)}`).join(" · "));
-      }
-    } else info.lines.push("Connect the telescope to see where it points.");
     info.lines.push(`${fmt(space.list.length)} naked-eye stars at their Hipparcos distances; brightness as seen from here`);
     info.title = `Stars round the Sun · seen from ${lyText(len(cam.pos))} away`;
     return info;
@@ -834,9 +1023,9 @@ class CosmosView {
       else if (id === "Moon") p = add(sys.earth, mul(sys.moon, this.opts.trueScale ? 1 : 40));
       else { const b = sys.bodies.find(x => x.body === id); if (b) p = b.xyz; }
     } else if (level === "earth" && id === "Moon" && sys) p = mul(rows(ECL_TO_EQ, sys.moon), EARTH_RADII_PER_AU);
-    else if (level === "stars") {
+    else if (DEEP[level]) {
       const o = id === "Sun" ? null : this.sky.byId && this.sky.byId.get(id);
-      p = id === "Sun" ? [0, 0, 0] : o && o.distLy > 0 ? mul(o.v, o.distLy) : null;
+      p = id === "Sun" ? DEEP[level].origin : o && o.distLy > 0 ? this.place(level, o) : null;
     }
     if (!p) return;
     const keep = this.cam.pos;

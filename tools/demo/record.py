@@ -253,13 +253,13 @@ def record_cosmos(api, recorded):
 
 
 def add_catalog_extras(api):
-    """Puts the stars' distances and colours (row fields 8 and 9) on a catalogue recorded before they were
+    """Puts the distances, colours and sizes (row fields 8 to 10) on a catalogue recorded before they were
     served, keeping its positions, which are of the recorded date."""
     path = os.path.join(OUT, "catalog.json")
     with open(path, encoding="utf-8") as f:
         catalog = json.load(f)
-    extras = {r[0]: r[8:10] for r in api("desk/sky/catalog")["objects"]}
-    catalog["objects"] = [r[:8] + extras.get(r[0], [None, None]) for r in catalog["objects"]]
+    extras = {r[0]: r[8:11] for r in api("desk/sky/catalog")["objects"]}
+    catalog["objects"] = [r[:8] + extras.get(r[0], [None, None, None]) for r in catalog["objects"]]
     save("catalog.json", catalog)
 
 

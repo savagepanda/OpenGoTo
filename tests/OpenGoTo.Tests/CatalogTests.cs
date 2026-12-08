@@ -157,6 +157,24 @@ public class CatalogTests
         Assert.InRange(star.DistanceLy!.Value, minLy, maxLy);
     }
 
+    [Theory]
+    [InlineData("M 31", 2.4e6, 2.6e6)]          // Andromeda
+    [InlineData("M 13", 22_000, 26_000)]        // Hercules globular (Harris 2010)
+    [InlineData("Hyades", 145, 160)]
+    [InlineData("Large Magellanic Cloud", 155_000, 168_000)]
+    public void DeepSky_HasDistances(string name, double minLy, double maxLy)
+    {
+        var o = Assert.IsType<FixedObject>(Catalog.Find(name));
+        Assert.InRange(o.DistanceLy!.Value, minLy, maxLy);
+    }
+
+    [Fact]
+    public void EveryMessierObject_HasADistance()
+    {
+        for (int i = 1; i <= 110; i++)
+            Assert.True(((FixedObject)Catalog.Find($"M {i}")!).DistanceLy > 0, $"M {i}");
+    }
+
     [Fact]
     public void Stars_HaveColours_AndMostHaveDistances()
     {

@@ -11,13 +11,14 @@ Inputs (data/raw):
   bsc_hd/v50_hd_bv.tsv        - the BSC's HD numbers and B-V colours (VizieR V/50)
   hipparcos/i239_hip_main.tsv - HIP to HD numbers, from the original Hipparcos catalogue (ESA 1997, VizieR I/239)
   hipparcos/i311_hip2.tsv     - parallaxes from the Hipparcos new reduction (van Leeuwen 2007, VizieR I/311)
+and data/distances.csv, the hand-compiled distances to the Messier and Caldwell objects.
 
 Output columns (semicolon separated, J2000 coordinates):
   Id;Name;Kind;RaHours;DecDeg;Mag;Const;Aliases;SizeArcmin;DistLy;BV
 Aliases is a '|' separated list of extra searchable names. SizeArcmin is the deep-sky object's
 major axis (OpenNGC MajAx), empty when unknown and for stars. DistLy is a star's distance in
 light-years from its Hipparcos parallax, empty when the parallax is too small or too uncertain to
-give one (under 0.2 mas, or an error over 20% of it). BV is a star's B-V colour index.
+give one (under 0.2 mas, or an error over 20% of it), and a deep-sky object's from data/distances.csv. BV is a star's B-V colour index.
 
 Stars: every BSC star down to magnitude 6.5 (the naked-eye limit under a dark sky). Their
 constellation comes from the Bayer or Flamsteed name, or for the stars that have neither, from the
@@ -47,6 +48,8 @@ SHARPLESS = RAW / "sharpless" / "vii20.tsv"
 BSC_HD = RAW / "bsc_hd" / "v50_hd_bv.tsv"
 HIP_MAIN = RAW / "hipparcos" / "i239_hip_main.tsv"
 HIP2 = RAW / "hipparcos" / "i311_hip2.tsv"
+DISTANCES = ROOT / "data" / "distances.csv"  # hand-compiled, tracked in git
+LY_PER = {"ly": 1.0, "kly": 1e3, "Mly": 1e6, "kpc": 3261.56}
 
 ABELL_NAMES = {21: "Medusa Nebula"}
 
@@ -369,6 +372,30 @@ def star_distances_and_colours() -> dict[str, tuple[str, str]]:
     return out
 
 
+def apply_distances(rows) -> int:
+    """Fills DistLy for the deep-sky objects in data/distances.csv, found by their id or any of their names."""
+    by_name: dict[str, list] = {}
+    for row in rows:
+        for n in {row[0], row[1], *row[7].split("|")}:
+            if n:
+                by_name.setdefault(n, []).append(row)
+    done = 0
+    for line in DISTANCES.read_text(encoding="utf-8").splitlines()[1:]:
+        if not line.strip() or line.startswith("#") or line.startswith("Id;"):
+            continue
+        ident, value, unit, _source = line.split(";")
+        matches = {id(r): r for r in by_name.get(ident, [])}
+        if len(matches) != 1:
+            print(f"WARNING: distances.csv: {ident} matches {len(matches)} objects")
+            continue
+        row = next(iter(matches.values()))
+        row += [""] * (11 - len(row))
+        ly = float(value) * LY_PER[unit]
+        row[9] = f"{ly:.2f}" if ly < 100 else f"{ly:.0f}"
+        done += 1
+    return done
+
+
 def read_vizier(path: pathlib.Path):
     """Rows of a VizieR tab-separated download as dicts: a header line, a units line and a dashes line, then data."""
     lines = [l.rstrip("\n") for l in path.read_text(encoding="utf-8").splitlines() if l.strip() and not l.startswith("#")]
@@ -515,6 +542,7 @@ def main() -> int:
     abell_new = sum(1 for r in abell if r[0].startswith("Abell "))
     sharpless_count = sum(1 for r in dso + abell + sharpless if any(a.startswith("Sh2-") for a in r[7].split("|")))
     dso += abell + sharpless
+    with_distance = apply_distances(dso)
     if disagree:  # a name's constellation against the boundaries: stars right on a boundary
         print(f"NOTE: {len(disagree)} named stars lie across the boundary of their name's constellation:", "; ".join(disagree))
     caldwell = {a for r in dso for a in r[7].split("|") if re.fullmatch(r"C \d+", a)}
@@ -543,7 +571,7 @@ def main() -> int:
     print(f"Wrote {OUT.relative_to(ROOT)}: {len(stars)} stars ({named} with proper names), "
           f"{len(dso)} deep-sky objects, {len(messier)} Messier, {len(caldwell)} Caldwell, "
           f"{abell_count} Abell PNe ({abell_new} new), {sharpless_count} Sharpless ({len(sharpless)} new, "
-          f"{sharpless_merged} the same as other objects).")
+          f"{sharpless_merged} the same as other objects), {with_distance} deep-sky distances.")
     return 0
 
 
