@@ -155,6 +155,64 @@ public static class SolarSystem
         return new BodyPosition(body, new EquatorialCoordinates(ra / 15.0, dec), dist, mag, illuminated);
     }
 
+    /// <summary>
+    /// Where a body is seen from the Sun: J2000 ecliptic rectangular coordinates in AU (x towards the
+    /// March equinox, z towards the north ecliptic pole). The Sun is at the origin; the Moon is the
+    /// Earth's position plus its offset from the Earth.
+    /// </summary>
+    public static Vec3 Heliocentric(SolarSystemBody body, DateTime utc)
+    {
+        double d = DayNumber(utc);
+        if (body == SolarSystemBody.Sun) return new Vec3(0, 0, 0);
+        if (body == SolarSystemBody.Moon) return EarthAt(d) + ToJ2000(MoonGeocentric(d, Sun(d).lon), d);
+        var (x, y, z, _) = PlanetHeliocentric(body, d);
+        return ToJ2000((x, y, z), d);
+    }
+
+    /// <summary>The Earth's position seen from the Sun (J2000 ecliptic, AU).</summary>
+    public static Vec3 EarthHeliocentric(DateTime utc) => EarthAt(DayNumber(utc));
+
+    /// <summary>The Moon's position seen from the Earth's centre (J2000 ecliptic, AU).</summary>
+    public static Vec3 MoonGeocentricJ2000(DateTime utc)
+    {
+        double d = DayNumber(utc);
+        return ToJ2000(MoonGeocentric(d, Sun(d).lon), d);
+    }
+
+    /// <summary>
+    /// A body's orbit round the Sun as <paramref name="points"/> points (J2000 ecliptic, AU), from its
+    /// elements at <paramref name="utc"/>, starting where it is now; null for the Sun and the Moon.
+    /// Pass null for the Earth's own orbit.
+    /// </summary>
+    public static IReadOnlyList<Vec3>? Orbit(SolarSystemBody? body, DateTime utc, int points = 180)
+    {
+        if (body is SolarSystemBody.Sun or SolarSystemBody.Moon) return null;
+        double d = DayNumber(utc);
+        // The Earth's orbit is the Sun's apparent one, turned round.
+        var el = GetElements(body ?? SolarSystemBody.Sun, d);
+        double sign = body is null ? -1 : 1;
+        var list = new List<Vec3>(points + 1);
+        for (int i = 0; i <= points; i++)
+        {
+            var (x, y, z, _) = EclipticRect(el with { M = el.M + 360.0 * i / points });
+            list.Add(ToJ2000((sign * x, sign * y, sign * z), d));
+        }
+        return list;
+    }
+
+    private static Vec3 EarthAt(double d)
+    {
+        var sun = Sun(d);
+        return ToJ2000((-sun.x, -sun.y, -sun.z), d);
+    }
+
+    /// <summary>Ecliptic of date to J2000 ecliptic: undo the precession in longitude since 2000 (Schlyter).</summary>
+    private static Vec3 ToJ2000((double x, double y, double z) v, double d)
+    {
+        double a = -3.82394E-5 * d, c = CosD(a), s = SinD(a);
+        return new Vec3(v.x * c - v.y * s, v.x * s + v.y * c, v.z);
+    }
+
     private static (double x, double y, double z, double r) PlanetHeliocentric(SolarSystemBody body, double d)
     {
         var (x, y, z, r) = EclipticRect(GetElements(body, d));

@@ -215,4 +215,23 @@ public class SatelliteTests
         Assert.Equal(enu.Y, back.Y, 9);
         Assert.Equal(enu.Z, back.Z, 9);
     }
+
+    [Fact]
+    public void Orbit_ForTheEarthView_GoesOnceRoundAtTheIssHeight()
+    {
+        var tle = Tle.Parse("ISS (ZARYA)", Iss1, Iss2);
+        var when = tle.EpochUtc.AddHours(3);
+        var orbit = OpenGoTo.Core.Session.TelescopeSession.SatelliteOrbitFor(tle, when)!;
+        Assert.Equal("sat:25544", orbit.Id);
+        Assert.Equal(121 * 3, orbit.Km.Count);
+        Assert.Equal(tle.PeriodMinutes * 60 / 120, orbit.StepSec, 2);
+        for (int i = 0; i < orbit.Km.Count; i += 3)
+            Assert.InRange(Math.Sqrt(orbit.Km[i] * orbit.Km[i] + orbit.Km[i + 1] * orbit.Km[i + 1] + orbit.Km[i + 2] * orbit.Km[i + 2]), 6_700, 6_850);
+        // One revolution: it ends near where it started (the orbit drifts a little each time round).
+        double gap = Math.Sqrt(Enumerable.Range(0, 3).Sum(k => Math.Pow(orbit.Km[k] - orbit.Km[^(3 - k)], 2)));
+        Assert.True(gap < 200, $"{gap:0} km apart");
+        // An inclination of 51.6°: it never gets further north than 51.6° of latitude.
+        double maxZ = Enumerable.Range(0, 121).Max(i => orbit.Km[3 * i + 2]);
+        Assert.InRange(maxZ / 6_780, Math.Sin(50.5 * Math.PI / 180), Math.Sin(52 * Math.PI / 180));
+    }
 }

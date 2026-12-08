@@ -27,6 +27,12 @@ public static class SkyData
                 ? t : DateTime.UtcNow;
             return rig.Context.InvokeAsync(() => Bodies(rig.Session.Site, when));
         });
+        desk.MapGet("/sky/system", (HttpContext _, string? utc) =>
+        {
+            var when = DateTime.TryParse(utc, CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal, out var t)
+                ? t : DateTime.UtcNow;
+            return Results.Ok(SolarSystemView(when));
+        });
         desk.MapGet("/sky/weather", (HttpContext c, CancellationToken _) =>
         {
             var rig = DeskApi.Of(c);
@@ -90,6 +96,34 @@ public static class SkyData
             };
         }).ToList(),
     };
+
+    /// <summary>
+    /// The solar system for the zoomed-out view, in J2000 ecliptic coordinates (AU, x towards the March
+    /// equinox, z towards the north ecliptic pole): each body seen from the Sun, the Moon seen from the
+    /// Earth, and each orbit (the Earth's too) as flat x, y, z triples starting where the body is.
+    /// </summary>
+    private static object SolarSystemView(DateTime utc)
+    {
+        static double[] Xyz(Vec3 v, int digits) => [Math.Round(v.X, digits), Math.Round(v.Y, digits), Math.Round(v.Z, digits)];
+        static double[] Flat(IReadOnlyList<Vec3> points) => points.SelectMany(p => Xyz(p, 5)).ToArray();
+        var planets = Enum.GetValues<SolarSystemBody>().Where(b => b is not (SolarSystemBody.Sun or SolarSystemBody.Moon)).ToList();
+        var orbits = planets.ToDictionary(b => b.ToString(), b => Flat(SolarSystem.Orbit(b, utc)!));
+        orbits["Earth"] = Flat(SolarSystem.Orbit(null, utc)!);
+        return new
+        {
+            utc,
+            earth = Xyz(SolarSystem.EarthHeliocentric(utc), 7),
+            moon = Xyz(SolarSystem.MoonGeocentricJ2000(utc), 8),
+            bodies = Enum.GetValues<SolarSystemBody>().Select(b => new
+            {
+                body = b.ToString(),
+                name = new SolarSystemObject(b).Name,
+                xyz = Xyz(SolarSystem.Heliocentric(b, utc), 7),
+                radiusKm = SolarSystem.EquatorialDiameterKm(b) / 2,
+            }).ToList(),
+            orbits,
+        };
+    }
 
     /// <summary>The hourly forecast, with how far the wind has carried the clouds by each hour (for their drift).</summary>
     private static object? Weather(WeatherForecast? f) => f is null ? null : new

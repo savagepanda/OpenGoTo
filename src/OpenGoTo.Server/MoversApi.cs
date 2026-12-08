@@ -57,6 +57,16 @@ public static class MoversApi
                 return Results.Json(new { now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), movers = s.SkyMovers() }, Json);
             });
         });
+        // Each satellite's orbit for the zoomed-out Earth view (about 300 KB for the whole list).
+        desk.MapGet("/sky/orbits", (HttpContext c, CancellationToken _) =>
+        {
+            var rig = DeskApi.Of(c);
+            return rig.Context.InvokeAsync(() => Results.Json(new
+            {
+                now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
+                satellites = rig.Session.SatelliteOrbits(),
+            }, Json));
+        });
         desk.MapPost("/follow", (HttpContext c, FollowRequest req) =>
             string.IsNullOrEmpty(req.Id) || req.Id.Length > 40
                 ? Task.FromResult(new PhoneResult(false, "Nothing to follow."))

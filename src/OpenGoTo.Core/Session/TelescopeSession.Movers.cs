@@ -28,6 +28,13 @@ public sealed record AircraftRow(
 public sealed record SkyPathPoint(long Ms, double Alt, double Az);
 
 /// <summary>
+/// A satellite's orbit for the zoomed-out Earth view: its position every <paramref name="StepSec"/>
+/// seconds from <paramref name="StartMs"/> for one revolution, as flat x, y, z triples in km in the
+/// true equator of date (x towards the equinox, z towards the north pole).
+/// </summary>
+public sealed record SatelliteOrbit(string Id, string Name, long StartMs, double StepSec, IReadOnlyList<double> Km);
+
+/// <summary>
 /// A satellite or aircraft to draw on the sky, with its path a little either side of now, and what it is if known;
 /// for a lit satellite, how bright it looks now.
 /// </summary>
@@ -403,6 +410,31 @@ public partial class TelescopeSession
                 if (a.LookAt(now) is { AltDeg: > -1 } && !a.IsStale(now)) list.Add(Mover(a, "aircraft", true, now, 5, limits));
         }
         return list;
+    }
+
+    /// <summary>Every satellite's orbit, one revolution from now, for the zoomed-out Earth view.</summary>
+    public IReadOnlyList<SatelliteOrbit> SatelliteOrbits()
+    {
+        var now = DateTime.UtcNow;
+        return _elements.Select(tle => SatelliteOrbitFor(tle, now)).OfType<SatelliteOrbit>().ToList();
+    }
+
+    /// <summary>A satellite's orbit, one revolution from <paramref name="now"/> in 120 steps; null if it can't be worked out.</summary>
+    public static SatelliteOrbit? SatelliteOrbitFor(Tle tle, DateTime now)
+    {
+        const int steps = 120;
+        var orbit = new Sgp4(tle);
+        if (!orbit.IsSupported) return null;
+        double step = tle.PeriodMinutes * 60 / steps;
+        var km = new double[(steps + 1) * 3];
+        for (int i = 0; i <= steps; i++)
+        {
+            if (orbit.Propagate(now.AddSeconds(i * step)) is not { } p) return null;
+            km[3 * i] = Math.Round(p.PositionKm.X);
+            km[3 * i + 1] = Math.Round(p.PositionKm.Y);
+            km[3 * i + 2] = Math.Round(p.PositionKm.Z);
+        }
+        return new SatelliteOrbit(SatelliteTarget.IdFor(tle.CatalogNumber), tle.Name, new DateTimeOffset(now).ToUnixTimeMilliseconds(), Math.Round(step, 3), km);
     }
 
     private SkyMover Mover(IMovingTarget t, string kind, bool lit, DateTime now, int stepSeconds, FollowLimits limits)

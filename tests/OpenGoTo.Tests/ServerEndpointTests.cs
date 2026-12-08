@@ -103,6 +103,24 @@ public sealed class ServerEndpointTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Solar_system_and_orbits_for_the_zoomed_out_views()
+    {
+        var system = await GetJsonAsync("api/desk/sky/system?utc=2026-12-08T04:00:00Z");
+        Assert.Equal(9, system.GetProperty("bodies").GetArrayLength());
+        var earth = system.GetProperty("earth").EnumerateArray().Select(v => v.GetDouble()).ToArray();
+        Assert.InRange(Math.Sqrt(earth.Sum(v => v * v)), 0.983, 1.017);
+        var orbits = system.GetProperty("orbits");
+        foreach (var name in new[] { "Earth", "Mercury", "Venus", "Mars", "Jupiter", "Saturn", "Uranus", "Neptune" })
+            Assert.Equal(181 * 3, orbits.GetProperty(name).GetArrayLength());
+        var jupiter = system.GetProperty("bodies").EnumerateArray().Single(b => b.GetProperty("body").GetString() == "Jupiter");
+        Assert.Equal(71_492, jupiter.GetProperty("radiusKm").GetDouble());
+
+        // Satellite downloads are off here, so there are no orbits, but the answer is well formed.
+        var sats = await GetJsonAsync("api/desk/sky/orbits");
+        Assert.Equal(JsonValueKind.Array, sats.GetProperty("satellites").ValueKind);
+    }
+
+    [Fact]
     public async Task Bad_requests_say_why()
     {
         Assert.Equal((false, "Nothing to follow."), Result(await PostAsync("api/desk/follow", new { id = "" })));
