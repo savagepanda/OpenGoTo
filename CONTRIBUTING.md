@@ -1,6 +1,6 @@
 # Contributing to OpenGoTo
 
-Thanks for helping. The most useful thing right now is **reports from real telescopes**: the code has only run against the built-in simulators.
+Thanks for helping. The most useful thing right now is **reports from real telescopes**: so far it has been tested only on a Celestron Evolution.
 
 ## Reporting a bug or a night's results
 

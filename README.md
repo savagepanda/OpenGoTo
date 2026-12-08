@@ -13,9 +13,9 @@ The [demo](https://savagepanda.github.io/OpenGoTo/demo/) is the browser page wit
 ![The OpenGoTo sky view: a model telescope shining its beam at Saturn, the telescope panel and slew pad, and a map in the corner](docs/screenshots/sky.webp)
 
 > [!WARNING]
-> **Not yet tested on a real telescope.** Everything has been run against the built-in simulators (see [Status](#status-what-has-been-verified)). On your first night, try a GoTo at low speed with a hand near the power switch. **Never point at the Sun without a proper full-aperture solar filter.**
+> **Tested only on Celestron telescopes so far** (a Celestron Evolution); see [Status](#status-what-has-been-verified). On your first night with any mount, try a GoTo at low speed with a hand near the power switch. **Never point at the Sun without a proper full-aperture solar filter.**
 
-*OpenGoTo was called Celestron Manager until December 2026. It is an independent project, not affiliated with or endorsed by Celestron or any other telescope maker. Upgrading keeps your settings: see [Renamed from Celestron Manager](#renamed-from-celestron-manager).*
+*OpenGoTo is an independent project, not affiliated with or endorsed by Celestron or any other telescope maker.*
 
 ## Download
 
@@ -270,7 +270,7 @@ The skyline is kept per location (within 300 m) in the telescope's `horizon.json
 - The server runs its telescopes headless and is tested over its API: the event stream, the key checks, and questions answered in the browser. Its Linux x64 build has been run on Ubuntu (WSL) against the simulators, with the browser UI. The Raspberry Pi (linux-arm64) and macOS builds compile but have not been run on that hardware yet.
 - Satellite positions (SGP4) match the reference implementation (python-sgp4) to 0.1 m, and look angles and pass times match Skyfield to 0.005° and 1 s. Following has been run on the simulator against real satellites and a real airliner from the adsb.lol feed; turning faster than about 2°/s has not been tried on a real mount.
 - The camera has been run only against simulators: the simulated sky camera and an Alpaca test camera for live stacking, and the simulated planet camera for planetary video, whose known blur and position per frame check the grading, alignment (to 0.1 px) and stacking. The USB video capture (V4L2 on Linux, Media Foundation on Windows) has not yet streamed from a real camera; the V4L2 struct layouts and ioctl numbers are pinned by tests.
-- **Not yet tested on a real telescope.** The AUX command codes, the 24-bit position format, and the guide-rate units (1/1024 arcsec/s) follow the INDI `celestronaux` driver. On the first night, try a GoTo at low speed with a hand near the power switch. If the arrow buttons move the wrong way, use the *Reverse* options in Settings.
+- **Tested on a real telescope: a Celestron Evolution.** It has not been tried on mounts from other makers. The AUX command codes, the 24-bit position format, and the guide-rate units (1/1024 arcsec/s) follow the INDI `celestronaux` driver. On the first night, try a GoTo at low speed with a hand near the power switch. If the arrow buttons move the wrong way, use the *Reverse* options in Settings.
 
 ## Project layout
 
@@ -407,16 +407,6 @@ It uses an empty data folder, so none of your own settings or location are recor
 - Info cards: [Wikipedia](https://en.wikipedia.org) (text CC BY-SA), [SIMBAD](https://simbad.cds.unistra.fr) (CDS, Strasbourg), [Wikidata](https://www.wikidata.org), [SatNOGS DB](https://db.satnogs.org) and [Planespotters.net](https://www.planespotters.net) (photos © their photographers).
 
 Full licences and attributions are in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
-
-## Renamed from Celestron Manager
-
-The project was called Celestron Manager until December 2026. Updating keeps everything:
-
-- **Server on Windows, Linux or macOS:** the first time OpenGoTo starts, it moves the old `CelestronManager` settings folder (`%AppData%` / `~/.config`) and cache folder (`%LocalAppData%` / `~/.local/share`) to `OpenGoTo`. Close the old version first. If an `OpenGoTo` folder with older settings is already there, it is renamed to `OpenGoTo.old-<date>` rather than deleted.
-- **Linux service:** `sudo ./install.sh` from the new download removes the old `celestron-manager` service and moves `/var/lib/celestron-manager` to `/var/lib/opengoto`.
-- **Windows service:** `install-service.ps1` removes the old *Celestron Manager* service and firewall rule and moves `%ProgramData%\CelestronManager` to `%ProgramData%\OpenGoTo`.
-- `$CELESTRON_MANAGER_DATA` still works; the new name is `$OPENGOTO_DATA`.
-- The phone has to accept the server's certificate once more (see [Using your phone as a remote](#using-your-phone-as-a-remote)).
 
 ## Contributing
 
