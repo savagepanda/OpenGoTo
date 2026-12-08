@@ -14,6 +14,14 @@ Star rows come from the Yale Bright Star Catalogue, 5th revised edition (Hofflei
 
 The constellation of each star without a Bayer letter or Flamsteed number was looked up in the IAU constellation boundaries of Roman (1987), *Identification of a constellation from a position* (PASP 99, 695), via VizieR catalogue VI/42. Only the resulting constellation abbreviations are included.
 
+### Hipparcos: `catalog.csv` (star distances and colours)
+
+The stars' distances are worked out from their parallaxes in the Hipparcos new reduction (van Leeuwen 2007, *Validation of the new Hipparcos reduction*, A&A 474, 653), via VizieR catalogue I/311, and matched to the Bright Star Catalogue through the HD numbers of the original Hipparcos catalogue (ESA 1997, *The Hipparcos and Tycho Catalogues*, ESA SP-1200), via VizieR catalogue I/239. Their B−V colours come from the Bright Star Catalogue (V/50). Both are freely distributed by the CDS.
+
+### Natural Earth: `src/OpenGoTo.Core/Data/coastlines.txt`
+
+The coastlines of the globe are made with [Natural Earth](https://www.naturalearthdata.com) (1:110m coastlines), free vector and raster map data in the public domain, simplified to 0.1° by `tools/build_coastlines.py`.
+
 ### Abell planetary nebulae and Sharpless HII regions: `catalog.csv`
 
 The Abell planetary nebulae (positions, names, cross-identifications and optical diameters) come from the Strasbourg-ESO Catalogue of Galactic Planetary Nebulae (Acker, Ochsenbein, Stenholm, Tylenda, Marcout & Schohn 1992), via VizieR catalogue V/84. The Sharpless HII regions (positions and diameters) come from Sharpless (1959), *A Catalogue of H II Regions* (ApJS 4, 257), via VizieR catalogue VII/20. Both are freely distributed by the CDS.

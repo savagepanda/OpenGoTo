@@ -503,8 +503,8 @@ class SkyView {
 
   async load() {
     const cat = await this.api("desk/sky/catalog");
-    this.objects = cat.objects.map(([id, name, kind, ra, dec, mag, messier, starName]) => ({
-      id, name, kind, ra, dec, mag, messier, starName, isStar: kind === "Star" || kind === "DoubleStar", v: eqVector(ra, dec),
+    this.objects = cat.objects.map(([id, name, kind, ra, dec, mag, messier, starName, distLy, bv]) => ({
+      id, name, kind, ra, dec, mag, messier, starName, distLy, bv, isStar: kind === "Star" || kind === "DoubleStar", v: eqVector(ra, dec),
       sortMag: mag ?? 99,
     })).sort((a, b) => b.sortMag - a.sortMag); // faint first, so bright objects are drawn on top
     for (const o of this.objects) this.byId.set(o.id, o);
@@ -520,6 +520,7 @@ class SkyView {
       }
       return pts;
     });
+    this.figures = cat.constellations.lines; // as they came, [ra, dec, ...]: the zoomed-out views draw them in 3D
     this.conLabels = cat.constellations.labels.map(([name, ra, dec]) => ({ name, v: eqVector(ra, dec) }));
     await this.fetchBodies();
     this.onLoaded && this.onLoaded();

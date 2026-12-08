@@ -79,12 +79,15 @@ public abstract class CelestialObject
 public sealed class FixedObject : CelestialObject
 {
     public FixedObject(string id, string name, ObjectKind kind, EquatorialCoordinates j2000, double? magnitude,
-        string constellation, IReadOnlyList<string> aliases, double? sizeArcmin = null)
+        string constellation, IReadOnlyList<string> aliases, double? sizeArcmin = null, double? distanceLy = null,
+        double? colorIndex = null)
         : base(id, name, kind, constellation, aliases)
     {
         J2000 = j2000;
         Magnitude = magnitude;
         SizeArcmin = sizeArcmin;
+        DistanceLy = distanceLy;
+        ColorIndex = colorIndex;
     }
 
     public EquatorialCoordinates J2000 { get; }
@@ -92,6 +95,12 @@ public sealed class FixedObject : CelestialObject
 
     /// <summary>The major axis from the catalogue (arcminutes), if known.</summary>
     public double? SizeArcmin { get; }
+
+    /// <summary>How far away it is in light-years, if known: a star's from its Hipparcos parallax.</summary>
+    public double? DistanceLy { get; }
+
+    /// <summary>A star's B−V colour index: about −0.3 for blue-white, 0.6 for the Sun, 1.8 for red.</summary>
+    public double? ColorIndex { get; }
 
     public override double? GetMagnitude(DateTime utc) => Magnitude;
 

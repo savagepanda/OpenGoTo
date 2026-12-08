@@ -10,8 +10,9 @@ clock set to the moment they were recorded. Then run tools/demo/build.py to copy
 --server runs a published server instead of building it with `dotnet run`. --no-info skips the
 Info cards (looked up on Wikipedia and others). --keep keeps the server's data folder and log.
 --shrink only makes the Info cards' pictures smaller (it needs Pillow, which the recording uses if
-it is installed). --cosmos-only records just the zoomed-out views' solar system and satellite orbits
-for the moment of the recording already there (meta.json), and leaves the rest of it as it is.
+it is installed). --cosmos-only records just the zoomed-out views' solar system, satellite orbits and coastlines
+for the moment of the recording already there (meta.json), adds the stars' distances and colours to its
+catalogue, and leaves the rest of it as it is.
 
 The server words times in its own time zone, so run this where the time zone can be set to the demo
 site's (Linux or macOS: it sets TZ for the server). On Windows, publish the server for Linux and
@@ -248,6 +249,18 @@ def record_cosmos(api, recorded):
     save("system.json", {"bodies": [{k: b[k] for k in ("body", "name", "radiusKm")} for b in first["bodies"]],
                          "orbits": first["orbits"], "frames": frames})
     save("orbits.json", api("desk/sky/orbits?utc=" + stamp(recorded)))
+    save("coastlines.json", api("desk/sky/coastlines"))
+
+
+def add_catalog_extras(api):
+    """Puts the stars' distances and colours (row fields 8 and 9) on a catalogue recorded before they were
+    served, keeping its positions, which are of the recorded date."""
+    path = os.path.join(OUT, "catalog.json")
+    with open(path, encoding="utf-8") as f:
+        catalog = json.load(f)
+    extras = {r[0]: r[8:10] for r in api("desk/sky/catalog")["objects"]}
+    catalog["objects"] = [r[:8] + extras.get(r[0], [None, None]) for r in catalog["objects"]]
+    save("catalog.json", catalog)
 
 
 def record_cosmos_only(key):
@@ -259,6 +272,7 @@ def record_cosmos_only(key):
     print("Waiting for the satellite orbits…")
     wait_for("satellite orbits", lambda: api("desk/sky/orbits")["satellites"], 180)
     record_cosmos(api, recorded)
+    add_catalog_extras(api)
     print("Saved the zoomed-out views to", OUT)
 
 

@@ -118,6 +118,15 @@ public sealed class ServerEndpointTests : IAsyncLifetime
         // Satellite downloads are off here, so there are no orbits, but the answer is well formed.
         var sats = await GetJsonAsync("api/desk/sky/orbits");
         Assert.Equal(JsonValueKind.Array, sats.GetProperty("satellites").ValueKind);
+
+        var coast = await GetJsonAsync("api/desk/sky/coastlines");
+        Assert.True(coast.GetProperty("lines").GetArrayLength() > 100);
+
+        // Catalogue rows carry the distance and colour on the end.
+        var vega = (await GetJsonAsync("api/desk/sky/catalog")).GetProperty("objects").EnumerateArray()
+            .Single(r => r[1].GetString() == "Vega");
+        Assert.Equal(10, vega.GetArrayLength());
+        Assert.InRange(vega[8].GetDouble(), 24.5, 25.5);
     }
 
     [Fact]

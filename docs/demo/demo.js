@@ -378,6 +378,7 @@
       case "desk/sky/movers": return movers();
       case "desk/sky/system": return systemAt(RealDate.parse(q.get("utc")) || now());
       case "desk/sky/orbits": return { ...(await load("orbits.json")), now: now() };
+      case "desk/sky/coastlines": return load("coastlines.json");
       case "desk/sky/others": return { sharing: false, others: 0, telescopes: [] };
       case "desk/horizon": return { altitudes: null };
       case "desk/satellites": {

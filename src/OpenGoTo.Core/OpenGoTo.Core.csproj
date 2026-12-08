@@ -22,6 +22,7 @@
 
   <ItemGroup>
     <EmbeddedResource Include="Data\catalog.csv" />
+    <EmbeddedResource Include="Data\coastlines.txt" />
     <EmbeddedResource Include="Data\constellations.txt" />
     <EmbeddedResource Include="Data\skyglow.bin" />
     <EmbeddedResource Include="Data\starfield.txt" />

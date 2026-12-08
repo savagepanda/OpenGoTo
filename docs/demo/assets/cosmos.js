@@ -5,7 +5,9 @@
 //   Earth        - the globe turning with the time slider, the site on it, the beam leaving it, the Moon and
 //                  the satellites' orbits; frame: equator of date (z north), so the stars stay put.
 //   Solar system - the Sun, the planets on their orbits, the Moon round the Earth; frame: ecliptic (z north).
-// The background is the real sky at infinity, so the beam runs to the star the telescope points at.
+//   Stars        - the naked-eye stars round the Sun at their Hipparcos distances (light-years), with the
+//                  constellation figures in 3D; frame: equator of date (z north).
+// In the first two the background is the real sky at infinity, so the beam runs to the star it points at.
 // Equator of date stands in for J2000 here: they differ by 0.4°, too little to see at these scales.
 
 (() => {
@@ -92,7 +94,29 @@ class OrbitCamera {
 const LEVELS = [
   { id: "earth", name: "Earth", min: 1.5, max: 120, start: 6 },
   { id: "system", name: "Solar system", min: .02, max: 90, start: 3.2 },
+  { id: "stars", name: "Stars", min: 1, max: 4000, start: 22 },
 ];
+const LY_AU = 63241.08, PC_LY = 3.26156, SUN_ABS_MAG = 4.83;
+
+/** A star's colour from its B−V colour index: blue-white to red. */
+const BV_COLORS = [[-.4, [155, 176, 255]], [0, [202, 215, 255]], [.4, [248, 247, 255]], [.6, [255, 244, 234]],
+  [.8, [255, 230, 200]], [1.2, [255, 210, 161]], [1.6, [255, 190, 130]], [2.0, [255, 170, 110]]];
+function starColor(bv) {
+  if (bv == null) return [235, 238, 255];
+  const x = clamp(bv, -.4, 2);
+  for (let i = 1; i < BV_COLORS.length; i++) {
+    const [b1, c1] = BV_COLORS[i], [b0, c0] = BV_COLORS[i - 1];
+    if (x <= b1) { const k = (x - b0) / (b1 - b0); return c0.map((c, j) => Math.round(c + (c1[j] - c) * k)); }
+  }
+  return BV_COLORS[BV_COLORS.length - 1][1];
+}
+/** "25 ly", "1,300 ly", or in AU when under a twentieth of a light-year. */
+function lyText(ly) { return ly < .05 ? `${fmt(ly * LY_AU)} AU` : `${fmt(ly)} ly`; }
+/** When the light now arriving left: "in 2001", "1,300 years ago". */
+function lightLeft(ly) {
+  const year = new Date().getFullYear() - Math.round(ly);
+  return ly < 1 ? `${fmt(ly * 365.25)} days ago` : ly < 2000 ? `in ${year}` : `${fmt(ly)} years ago`;
+}
 
 class CosmosView {
   constructor({ sky, canvas, crumbs, area, api, onSelect, onActive }) {
@@ -103,6 +127,8 @@ class CosmosView {
     this.opts = {};
     this.system = null; this.systemMs = 0; this.systemPending = false;
     this.orbits = null; this.orbitsAt = 0; this.orbitsPending = false;
+    this.coast = null; this.coastPending = false;
+    this.stars3d = null; // the stars with distances, and the figures through them, built once
     this.hits = [];
     this.fade = null; // { image, until } while one level gives way to another
     this.dirty = true;
@@ -152,6 +178,14 @@ class CosmosView {
       const site = this.sitePos(this.sky.chartMs);
       const dir = b ? b.eq : site;
       this.cam.lookFrom(add(add(site, mul(dir, -.7)), mul(up, .35)));
+    } else if (LEVELS[this.level].id === "stars") {
+      // From the side of the beam, so its length shows; far enough out to take in the star it is on.
+      const dir = b ? b.eq : [1, 0, 0], side = unit(cross(dir, up)), t = b && this.starTarget(b);
+      this.cam.lookFrom(add(add(side, mul(dir, -.45)), mul(up, .4)));
+      if (t) {
+        this.cam.target = mul(dir, t.distLy / 2);
+        this.cam.dist = clamp(t.distLy * 1.4, this.cam.dist, LEVELS[this.level].max * .8);
+      }
     } else {
       const sys = this.system, earth = sys ? sys.earth : [1, 0, 0], dir = b ? rows(EQ_TO_ECL, b.eq) : [0, 1, 0];
       this.cam.lookFrom(add(add(unit(earth), mul(dir, -.8)), mul(up, .9)));
@@ -213,6 +247,15 @@ class CosmosView {
     } catch (e) { this.orbitsAt = Date.now(); }
     finally { this.orbitsPending = false; }
   }
+  async fetchCoast() {
+    if (this.coastPending) return;
+    this.coastPending = true;
+    try {
+      this.coast = (await this.api("desk/sky/coastlines")).lines;
+      this.dirty = true;
+    } catch (e) { this.coast = []; } // an older server or no answer: the globe keeps its grid
+    finally { this.coastPending = false; }
+  }
 
   // --- what the telescope points at ---------------------------------------------------------------------
 
@@ -232,7 +275,9 @@ class CosmosView {
   beam() {
     const sky = this.sky;
     if (!sky.telescope) return null;
-    const eq = this.eqDir(sky.shownAlt, sky.shownAz);
+    // Where the mount is now, not the Sky view's eased drawing of it, which stands still while the sky is covered.
+    const now = sky.predicted ? sky.predicted(sky.telescope, performance.now()) : sky.telescope;
+    const eq = this.eqDir(now.alt, now.az);
     const field = sky.cameraFrame && this.opts.cameraFrame !== false ? Math.max(sky.cameraFrame.widthDeg, sky.cameraFrame.heightDeg)
       : sky.eyepiece ? sky.eyepiece.fieldDeg : null;
     const near = Math.max(1, field || 0);
@@ -252,8 +297,9 @@ class CosmosView {
     if (!this.active) return;
     requestAnimationFrame(tt => this.frame(tt));
     const ms = this.sky.chartMs, id = LEVELS[this.level].id;
-    if (!this.system || Math.abs(ms - this.systemMs) > (id === "earth" ? 6e5 : 6 * 3.6e6)) this.fetchSystem(ms);
+    if (id !== "stars" && (!this.system || Math.abs(ms - this.systemMs) > (id === "earth" ? 6e5 : 6 * 3.6e6))) this.fetchSystem(ms);
     if (id === "earth" && this.opts.satellites !== false && Date.now() - this.orbitsAt > 10 * 60e3) this.fetchOrbits();
+    if (id === "earth" && !this.coast) this.fetchCoast();
     // The Earth turns, the Moon and satellites move, the beam eases: draw a few times a second, more while dragging.
     if (this.fade || this.dirty || t - this.lastDraw > 250 || Math.abs(ms - this.lastDrawnMs) > 6e4) {
       this.dirty = false; this.lastDraw = t; this.lastDrawnMs = ms;
@@ -268,8 +314,8 @@ class CosmosView {
     cam.update(w, h);
     this.hits = []; this.labels = [];
     const level = LEVELS[this.level].id, frameM = level === "earth" ? null : EQ_TO_ECL;
-    this.drawStars(frameM);
-    const info = level === "earth" ? this.drawEarthLevel(ms) : this.drawSystemLevel(ms);
+    if (level !== "stars") this.drawStars(frameM);
+    const info = level === "earth" ? this.drawEarthLevel(ms) : level === "system" ? this.drawSystemLevel(ms) : this.drawStarsLevel();
     this.drawLabels();
     this.drawHud(info);
     if (this.fade) {
@@ -373,6 +419,13 @@ class CosmosView {
     for (let lat = -60; lat <= 60; lat += 30) {
       ctx.strokeStyle = lat === 0 ? "rgba(150,190,230,.3)" : COLORS.grid;
       this.polyline(Array.from({ length: 73 }, (_, i) => ll(lat, i * 5)), front);
+    }
+    // The coastlines (Natural Earth).
+    ctx.strokeStyle = "rgba(200,225,180,.8)"; ctx.lineWidth = 1.1;
+    for (const flat of this.coast || []) {
+      const pts = [];
+      for (let i = 0; i < flat.length; i += 2) pts.push(ll(flat[i + 1], flat[i]));
+      this.polyline(pts, front);
     }
     if (sunDir) drawSphere(ctx, cam, [0, 0, 0], 1, sunDir, null, COLORS.night);
     // A thin glow of air round the edge.
@@ -483,9 +536,155 @@ class CosmosView {
     return info;
   }
 
+  // --- the stars round the Sun ----------------------------------------------------------------------------
+
+  /**
+   * The stars with a distance, placed in light-years (equator of date, the Sun at the centre), with their
+   * brightness as absolute magnitude; and the constellation figures through them, each point matched to
+   * the catalogue star within 0.1° of it. Built once.
+   */
+  starsInSpace() {
+    if (this.stars3d) return this.stars3d;
+    const sky = this.sky, list = [];
+    for (const o of sky.objects || []) {
+      if (!o.isStar || !(o.distLy > 0) || o.mag == null) continue;
+      list.push({ o, p: mul(o.v, o.distLy), abs: o.mag - 5 * Math.log10(o.distLy / PC_LY / 10), rgb: starColor(o.bv) });
+    }
+    if (!list.length) return null;
+    const near = Math.cos(.1 * D2R), at = v => {
+      let best = null, bd = near;
+      for (const s of list) { const d = dot(s.o.v, v); if (d > bd) { bd = d; best = s; } }
+      return best;
+    };
+    const figures = (sky.figures || []).map(flat => {
+      const pts = [], ids = [];
+      for (let i = 0; i < flat.length; i += 2) {
+        const s = at(M.eqVector(flat[i], flat[i + 1]));
+        pts.push(s ? s.p : null);
+        if (s) ids.push(s.o.id);
+      }
+      return { pts, ids, group: 0 };
+    });
+    // Strips that share a star belong to one figure: a constellation, so it can be picked out as a whole.
+    const parent = figures.map((_, i) => i), root = i => parent[i] === i ? i : (parent[i] = root(parent[i]));
+    const firstWith = new Map();
+    figures.forEach((f, i) => f.ids.forEach(id => {
+      if (firstWith.has(id)) parent[root(i)] = root(firstWith.get(id)); else firstWith.set(id, i);
+    }));
+    figures.forEach((f, i) => { f.group = root(i); });
+    return this.stars3d = { list, figures };
+  }
+
+  /** The star the beam is on, if its distance is known: what it is on, else the brightest star in its field. */
+  starTarget(b) {
+    const byId = this.sky.byId, on = b.on && byId && byId.get(b.on.id);
+    if (on && on.distLy > 0) return on;
+    if (b.on && (this.inSolarSystem(b.on) || !(on && on.isStar))) return null; // a planet, or a galaxy behind the field's stars
+    const space = this.starsInSpace(), half = Math.max((b.field || 0) / 2, .1);
+    let best = null;
+    for (const s of space ? space.list : []) if (sepDeg(b.eq, s.o.v) <= half && (!best || s.o.mag < best.mag)) best = s.o;
+    return best;
+  }
+
+  drawStarsLevel() {
+    const ctx = this.ctx, cam = this.cam, sky = this.sky;
+    const info = { title: "Stars", lines: [] };
+    const space = this.starsInSpace();
+    if (!space) { info.lines.push("The catalogue has no star distances: update the OpenGoTo server."); return info; }
+    const none = () => false, b = this.beam(), target = b && this.starTarget(b);
+    const inField = new Set();
+    if (b && b.field) for (const s of space.list) if (sepDeg(b.eq, s.o.v) <= b.field / 2) inField.add(s.o.id);
+
+    // The figures first, so the stars sit on top of them: seen from outside they come apart into long
+    // spokes, so all are faint but the one the beam or the selected star is in.
+    const litIds = new Set();
+    if (this.opts.constellations !== false) {
+      const sel = sky.selected, mark = new Set([target && target.id, sel && sel.id].filter(Boolean));
+      const lit = new Set(space.figures.filter(f => f.ids.some(id => mark.has(id))).map(f => f.group));
+      for (const f of space.figures) if (lit.has(f.group)) f.ids.forEach(id => litIds.add(id));
+      for (const { pts, group } of space.figures) {
+        ctx.strokeStyle = lit.has(group) ? "rgba(130,175,240,.7)" : "rgba(110,150,210,.11)";
+        ctx.lineWidth = lit.has(group) ? 1.3 : 1;
+        ctx.beginPath();
+        let open = false;
+        for (const p of pts) {
+          const q = p && cam.project(p);
+          if (!q) { open = false; continue; }
+          if (open) ctx.lineTo(q[0], q[1]); else { ctx.moveTo(q[0], q[1]); open = true; }
+        }
+        ctx.stroke();
+      }
+    }
+
+    // The stars, as bright as they would look from where the camera is: faint far ones first.
+    const drawn = [];
+    for (const s of space.list) {
+      const q = cam.project(s.p);
+      if (!q || q[0] < -5 || q[1] < -5 || q[0] > this.w + 5 || q[1] > this.h + 5) continue;
+      const ly = Math.max(len(sub(s.p, cam.pos)), .05), mag = s.abs + 5 * Math.log10(ly / PC_LY / 10);
+      drawn.push({ s, q, mag });
+    }
+    drawn.sort((a, b) => b.mag - a.mag);
+    const sel = sky.selected;
+    for (const d of drawn) {
+      const r = clamp(2.1 - .3 * d.mag, .6, 4.5), a = clamp(1.15 - d.mag * .11, .3, 1);
+      ctx.fillStyle = `rgba(${d.s.rgb.join(",")},${a})`;
+      ctx.beginPath(); ctx.arc(d.q[0], d.q[1], r, 0, Math.PI * 2); ctx.fill();
+      const o = d.s.o, mine = target && target.id === o.id, isSel = sel && sel.id === o.id, field = inField.has(o.id);
+      if (field || mine) { ctx.strokeStyle = COLORS.scope; ctx.lineWidth = 1.2; ctx.beginPath(); ctx.arc(d.q[0], d.q[1], r + 3.5, 0, Math.PI * 2); ctx.stroke(); }
+      if (isSel && !mine) { ctx.strokeStyle = COLORS.sel; ctx.lineWidth = 1.2; ctx.beginPath(); ctx.arc(d.q[0], d.q[1], r + 3.5, 0, Math.PI * 2); ctx.stroke(); }
+      this.hits.push({ x: d.q[0], y: d.q[1], r: Math.max(4, r), id: o.id, name: o.name });
+      const figure = litIds.has(o.id), named = o.starName || mine || isSel || field || figure;
+      if (named && (d.mag < 2.6 || mine || isSel || field || figure)) {
+        const text = mine || isSel || field || figure ? `${o.name} · ${lyText(o.distLy)}` : o.name;
+        this.labels.push({ text, x: d.q[0], y: d.q[1], offset: r + 4, color: mine || field ? COLORS.scope : isSel ? COLORS.sel : COLORS.label,
+          size: mine || isSel ? 12 : 11, priority: mine ? 95 : isSel ? 90 : field ? 80 : figure ? 60 - d.mag : 40 - d.mag });
+      }
+    }
+
+    // The Sun, which the Earth is too close to to tell apart at this scale.
+    const sunP = cam.project([0, 0, 0]);
+    if (sunP) {
+      const ly = Math.max(len(cam.pos), .05), mag = SUN_ABS_MAG + 5 * Math.log10(ly / PC_LY / 10), r = clamp(2.1 - .3 * mag, 1.6, 4.5);
+      ctx.fillStyle = "rgb(255,236,170)"; ctx.beginPath(); ctx.arc(sunP[0], sunP[1], r, 0, Math.PI * 2); ctx.fill();
+      this.hits.push({ x: sunP[0], y: sunP[1], r: 8, id: "Sun", name: "Sun" });
+      this.labels.push({ text: "The Sun (and you)", x: sunP[0], y: sunP[1], offset: r + 4, color: "rgb(255,220,140)", size: 12, priority: 100 });
+    }
+
+    // The selected object, if the beam isn't on it.
+    const far = Math.max(cam.dist * 3, 100), selObj = sel && sky.byId && sky.byId.get(sel.id);
+    if (sel && sel.ra != null && !(target && target.id === sel.id) && !(b && b.on && b.on.id === sel.id)) {
+      const known = selObj && selObj.distLy > 0;
+      this.drawRay([0, 0, 0], M.eqVector(sel.ra, sel.dec), known ? selObj.distLy : far, none, COLORS.sel, 1.4, [6, 5]);
+    }
+
+    if (b) {
+      const length = target ? target.distLy : far;
+      this.drawBeam([0, 0, 0], b, length, none);
+      if (target) {
+        info.lines.push(`Telescope on ${target.name}, ${lyText(target.distLy)} away: the light you see left it ${lightLeft(target.distLy)}`);
+        if (b.field) {
+          const across = 2 * target.distLy * Math.tan(b.field / 2 * D2R);
+          this.drawFootprint(mul(b.eq, target.distLy), b.eq, across / 2, none);
+          info.lines.push(`Field ${M.fieldText(b.field)}: ${lyText(across)} across at ${target.name}'s distance`);
+        }
+      } else if (b.on) info.lines.push(`Telescope on ${b.on.name}: ${this.inSolarSystem(b.on) ? "in the solar system, too close to tell apart from the Sun here" : "its distance isn't in the catalogue, so the beam runs on"}`);
+      else info.lines.push("Telescope pointing between the stars: none with a known distance in its field");
+      if (inField.size > (target && inField.has(target.id) ? 1 : 0)) {
+        const list = space.list.filter(s => inField.has(s.o.id)).sort((a, c) => a.o.distLy - c.o.distLy).slice(0, 5);
+        info.lines.push("In the field: " + list.map(s => `${s.o.name} ${lyText(s.o.distLy)}`).join(" · "));
+      }
+    } else info.lines.push("Connect the telescope to see where it points.");
+    info.lines.push(`${fmt(space.list.length)} naked-eye stars at their Hipparcos distances; brightness as seen from here`);
+    info.title = `Stars round the Sun · seen from ${lyText(len(cam.pos))} away`;
+    return info;
+  }
+  inSolarSystem(on) { return !!on.body || (this.sky.body && !!this.sky.body(on.id)); }
+
   /** "Telescope on Vega, beyond the solar system" for what the beam is on, outside this level. */
   onText(b) {
-    const name = b.on ? b.on.name : null;
+    const name = b.on ? b.on.name : null, o = b.on && this.sky.byId && this.sky.byId.get(b.on.id);
+    if (o && o.distLy > 0) return `Telescope on ${name}, ${lyText(o.distLy)} away: far beyond this view, along the beam`;
     return name ? `Telescope on ${name}: far beyond this view, along the beam` : "Telescope pointing out among the stars";
   }
 
@@ -635,6 +834,10 @@ class CosmosView {
       else if (id === "Moon") p = add(sys.earth, mul(sys.moon, this.opts.trueScale ? 1 : 40));
       else { const b = sys.bodies.find(x => x.body === id); if (b) p = b.xyz; }
     } else if (level === "earth" && id === "Moon" && sys) p = mul(rows(ECL_TO_EQ, sys.moon), EARTH_RADII_PER_AU);
+    else if (level === "stars") {
+      const o = id === "Sun" ? null : this.sky.byId && this.sky.byId.get(id);
+      p = id === "Sun" ? [0, 0, 0] : o && o.distLy > 0 ? mul(o.v, o.distLy) : null;
+    }
     if (!p) return;
     const keep = this.cam.pos;
     this.cam.target = p;

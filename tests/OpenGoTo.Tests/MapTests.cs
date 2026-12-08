@@ -40,4 +40,23 @@ public class MapTests
         Assert.Equal(156543.03, WebMercator.MetresPerPixel(0, 0), 1);
         Assert.Equal(156543.03 / 2 / 1024, WebMercator.MetresPerPixel(60, 10), 2);
     }
+
+    [Fact]
+    public void Coastlines_GoRoundTheWorld()
+    {
+        var all = Coastlines.All;
+        Assert.True(all.Count > 100);
+        Assert.All(all, line =>
+        {
+            Assert.Equal(0, line.Length % 2);
+            for (int i = 0; i < line.Length; i += 2)
+            {
+                Assert.InRange(line[i], -180, 180);
+                Assert.InRange(line[i + 1], -90, 90);
+            }
+        });
+        // Something near Cape Town's coast (18.4° E, 33.9° S).
+        Assert.Contains(all, line => Enumerable.Range(0, line.Length / 2)
+            .Any(i => Math.Abs(line[2 * i] - 18.4) < 1 && Math.Abs(line[2 * i + 1] + 33.9) < 1));
+    }
 }

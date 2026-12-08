@@ -55,7 +55,7 @@ The page is the Sky view, always visible. A header bar holds the connection (its
 
 - **Search**: search about 22,100 objects: all Messier, NGC, IC and Caldwell objects, the Abell planetary nebulae, the Sharpless HII regions, the 8,400 stars you can see with the naked eye (down to magnitude 6.5), the planets and the Moon. Search by name or designation (`M 31`, `NGC 7000`, `C 14`, `Abell 39`, `Sh2-155`, `Vega`, `Ring Nebula`, `Saturn`).
 - **Tonight**: lists what is above your altitude limit right now, with magnitude, direction, rising or setting, when each object is highest, and how long it stays up. With **What my sky shows** (on by default) it lists what your telescope should show under your sky, easiest first, each rated **Easy**, **Good** or **Challenging**: the light pollution where you are (from the World Atlas of Artificial Night Sky Brightness, built in), the Moon and twilight at each object's place in the sky, the air it is seen through, its surface brightness and your telescope's aperture. Set your own sky as a Bortle class or Sky Quality Meter reading in Settings, or measure it from the phone, by counting stars or with its camera (experimental).
-- **Sky view**: a 3D planetarium. You stand in a field behind a model of the telescope, which turns to where the mount points and shines a beam into the sky. The sky shows stars, planets, the Moon, Messier/NGC objects and the constellation figures with their names, and a dashed green line leads from the telescope to the selected object. Drag to look around, use the wheel to zoom, and click an object to select it. Right-click an object to slew to it, or to align (sync) on it once it is centred in the eyepiece; right-click empty sky to slew there. A time slider shows the sky up to 12 hours ahead or back. A small map in the corner shows where you are, with a cone in the direction the telescope points and a line towards the selected object (map tiles © OpenStreetMap contributors, kept on disk for use in the field; downloads can be turned off in Settings). Drag the map to move around and use the wheel to zoom; to correct your location, drag the blue dot (or double-click) to the exact spot, use the map's size button (it steps through small, large and very small, and is remembered) to make it large for precision, and press Set location. Zoom out past the widest view and the sky gives way to the Earth from space (the Moon, the satellites, your telescope's beam leaving the globe), then the solar system, with the beam running to the planet it is on, how long its light took, and how wide the eyepiece's field is out there.
+- **Sky view**: a 3D planetarium. You stand in a field behind a model of the telescope, which turns to where the mount points and shines a beam into the sky. The sky shows stars, planets, the Moon, Messier/NGC objects and the constellation figures with their names, and a dashed green line leads from the telescope to the selected object. Drag to look around, use the wheel to zoom, and click an object to select it. Right-click an object to slew to it, or to align (sync) on it once it is centred in the eyepiece; right-click empty sky to slew there. A time slider shows the sky up to 12 hours ahead or back. A small map in the corner shows where you are, with a cone in the direction the telescope points and a line towards the selected object (map tiles © OpenStreetMap contributors, kept on disk for use in the field; downloads can be turned off in Settings). Drag the map to move around and use the wheel to zoom; to correct your location, drag the blue dot (or double-click) to the exact spot, use the map's size button (it steps through small, large and very small, and is remembered) to make it large for precision, and press Set location. Zoom out past the widest view and the sky gives way to the Earth from space (its coastlines, the Moon, the satellites, your telescope's beam leaving the globe), then the solar system, with the beam running to the planet it is on, how long its light took, and how wide the eyepiece's field is out there, then the stars round the Sun at their distances, where the constellations come apart in depth (Orion's Bellatrix is 250 light-years away, Rigel 860).
 - **Weather**: an hourly forecast from [Open-Meteo](https://open-meteo.com) (free, no account) for your location: cloud cover by layer, precipitation, temperature and dew point, humidity, wind and visibility, with an observing rating per hour and the best dark window in the next 24 hours. The Sky view draws the forecast clouds (low, mid and high decks, drifting with the wind), rain, snow and fog for the time on its slider, and dims the stars for haze and thin cloud. The clouds show how much of the sky is covered, not where real clouds are. Turn the download off in Settings; the location is sent rounded to about 1 km.
 - **Eyepieces**: enter your telescope's aperture and focal length and your eyepieces in Settings, and the card suggests which eyepiece to use and why: one whose field holds the object, at the power its kind looks best at (low for big faint nebulae, high for planets and double stars). For a satellite or aircraft it suggests a wide eyepiece to find it, then the highest power whose field still holds it while following, and how big it looks.
 - **GoTo / Align**: slew to the selected object, or correct the pointing on it once it is centred (asks first).
@@ -369,10 +369,46 @@ curl.exe -g -L -o data/raw/sharpless/vii20.tsv "https://vizier.cfa.harvard.edu/v
 ```
 
 ```powershell
+mkdir data/raw/bsc_hd
+```
+
+```powershell
+curl.exe -g -L -o data/raw/bsc_hd/v50_hd_bv.tsv "https://vizier.cfa.harvard.edu/viz-bin/asu-tsv?-source=V/50/catalog&-out=HR,HD,B-V&-out.max=unlimited"
+```
+
+```powershell
+mkdir data/raw/hipparcos
+```
+
+```powershell
+curl.exe -g -L -o data/raw/hipparcos/i239_hip_main.tsv "https://vizier.cfa.harvard.edu/viz-bin/asu-tsv?-source=I/239/hip_main&-out=HIP,HD,Vmag&-out.max=unlimited&Vmag=<8"
+```
+
+```powershell
+curl.exe -g -L -o data/raw/hipparcos/i311_hip2.tsv "https://vizier.cfa.harvard.edu/viz-bin/asu-tsv?-source=I/311/hip2&-out=HIP,Plx,e_Plx,Hpmag&-out.max=unlimited&Hpmag=<8.5"
+```
+
+```powershell
 python -I tools/build_catalog.py
 ```
 
-The constellation boundaries give a constellation to the stars that have no Bayer letter or Flamsteed number, and to the Abell and Sharpless objects. A Sharpless region or Abell nebula that is an NGC/IC object becomes another name for it (`Sh2-281` is M 42); `SHARPLESS_SAME` in the script lists those pairs.
+The stars' distances come from their Hipparcos parallaxes (the new reduction), found through each star's HD number; a star whose parallax is under 0.2 mas or more than 20% uncertain gets none. The constellation boundaries give a constellation to the stars that have no Bayer letter or Flamsteed number, and to the Abell and Sharpless objects. A Sharpless region or Abell nebula that is an NGC/IC object becomes another name for it (`Sh2-281` is M 42); `SHARPLESS_SAME` in the script lists those pairs.
+
+### Rebuilding the coastlines
+
+The globe the sky view zooms out to draws the Natural Earth 1:110m coastlines (public domain).
+
+```powershell
+mkdir data/raw/naturalearth
+```
+
+```powershell
+curl.exe -L -o data/raw/naturalearth/ne_110m_coastline.geojson https://raw.githubusercontent.com/nvkelso/natural-earth-vector/master/geojson/ne_110m_coastline.geojson
+```
+
+```powershell
+python -I tools/build_coastlines.py
+```
 
 ### Rebuilding the constellation figures
 

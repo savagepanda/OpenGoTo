@@ -8,11 +8,16 @@ Inputs (data/raw):
                               - Strasbourg-ESO Catalogue of Galactic Planetary Nebulae (Acker et al. 1992,
                                 VizieR V/84): positions, names and diameters, for the Abell PNe
   sharpless/vii20.tsv         - Sharpless (1959) catalogue of HII regions (VizieR VII/20)
+  bsc_hd/v50_hd_bv.tsv        - the BSC's HD numbers and B-V colours (VizieR V/50)
+  hipparcos/i239_hip_main.tsv - HIP to HD numbers, from the original Hipparcos catalogue (ESA 1997, VizieR I/239)
+  hipparcos/i311_hip2.tsv     - parallaxes from the Hipparcos new reduction (van Leeuwen 2007, VizieR I/311)
 
 Output columns (semicolon separated, J2000 coordinates):
-  Id;Name;Kind;RaHours;DecDeg;Mag;Const;Aliases;SizeArcmin
+  Id;Name;Kind;RaHours;DecDeg;Mag;Const;Aliases;SizeArcmin;DistLy;BV
 Aliases is a '|' separated list of extra searchable names. SizeArcmin is the deep-sky object's
-major axis (OpenNGC MajAx), empty when unknown and for stars.
+major axis (OpenNGC MajAx), empty when unknown and for stars. DistLy is a star's distance in
+light-years from its Hipparcos parallax, empty when the parallax is too small or too uncertain to
+give one (under 0.2 mas, or an error over 20% of it). BV is a star's B-V colour index.
 
 Stars: every BSC star down to magnitude 6.5 (the naked-eye limit under a dark sky). Their
 constellation comes from the Bayer or Flamsteed name, or for the stars that have neither, from the
@@ -39,6 +44,9 @@ BSC = RAW / "bsc_full" / "bsc5_full.tsv"
 BOUNDARIES = RAW / "constbounds" / "vi42.tsv"
 PN_DIR = RAW / "abell"
 SHARPLESS = RAW / "sharpless" / "vii20.tsv"
+BSC_HD = RAW / "bsc_hd" / "v50_hd_bv.tsv"
+HIP_MAIN = RAW / "hipparcos" / "i239_hip_main.tsv"
+HIP2 = RAW / "hipparcos" / "i311_hip2.tsv"
 
 ABELL_NAMES = {21: "Medusa Nebula"}
 
@@ -254,6 +262,7 @@ def deep_sky_rows():
 
 
 def star_rows(boundaries):
+    star_extras = star_distances_and_colours()
     rows = []
     used_names = set()
     disagree = []
@@ -321,7 +330,9 @@ def star_rows(boundaries):
             if a and a not in aliases and a != name and a not in used_aliases:
                 aliases.append(a)
         used_aliases.update(aliases + [name])
-        rows.append([f"HR {hr}", name, "Star", fmt(ra, 6), fmt(dec, 5), fmt(vmag, 2), const, "|".join(aliases), ""])
+        dist, bv = star_extras.get(hr, ("", ""))
+        rows.append([f"HR {hr}", name, "Star", fmt(ra, 6), fmt(dec, 5), fmt(vmag, 2), const, "|".join(aliases), "",
+                     dist, bv])
     rows.sort(key=lambda r: float(r[3]))
     # Each name's spelling for the star it belongs to; a pair like "Gam Vir" / "Gam1Vir" needs one hit.
     unused = sorted(k for k, v in PROPER_NAMES.items() if k not in named_keys
@@ -329,6 +340,33 @@ def star_rows(boundaries):
     if unused:
         print("WARNING: proper names matching no star:", ", ".join(unused))
     return rows, disagree
+
+
+def light_years(plx_mas: float, error_mas: float | None) -> str:
+    """A distance from a parallax, by the rule ObjectInfo.DistanceFromParallax uses; empty if it isn't good enough."""
+    if plx_mas <= 0.2 or (error_mas is not None and error_mas > plx_mas * 0.2):
+        return ""
+    ly = 1000.0 / plx_mas * 3.26156
+    return f"{ly:.2f}" if ly < 100 else f"{ly:.0f}"
+
+
+def star_distances_and_colours() -> dict[str, tuple[str, str]]:
+    """HR number -> (light-years, B-V): the BSC's HD number, the HD star's HIP number, its Hipparcos parallax."""
+    hd_to_hip: dict[str, str] = {}
+    for r in sorted(read_vizier(HIP_MAIN), key=lambda r: float(r["Vmag"] or 99)):
+        if r["HD"] and r["HD"] not in hd_to_hip:  # the brighter of a pair that shares an HD number
+            hd_to_hip[r["HD"]] = r["HIP"]
+    parallax = {r["HIP"]: (float(r["Plx"]), float(r["e_Plx"]) if r["e_Plx"] else None)
+                for r in read_vizier(HIP2) if r["Plx"]}
+    out, matched, far = {}, 0, 0
+    for r in read_vizier(BSC_HD):
+        plx = parallax.get(hd_to_hip.get(r["HD"], ""))
+        dist = light_years(*plx) if plx else ""
+        matched += plx is not None
+        far += bool(plx) and not dist
+        out[r["HR"]] = (dist, r["B-V"])
+    print(f"Hipparcos parallaxes for {matched} of {len(out)} BSC stars; {far} too small or uncertain for a distance.")
+    return out
 
 
 def read_vizier(path: pathlib.Path):
@@ -497,8 +535,10 @@ def main() -> int:
         f.write("# Constellations of unnamed stars: IAU boundaries, Roman (1987), via VizieR VI/42\n")
         f.write("# Abell planetary nebulae: Strasbourg-ESO Catalogue of Galactic PNe (Acker et al. 1992), via VizieR V/84\n")
         f.write("# Sharpless HII regions: Sharpless (1959), via VizieR VII/20\n")
-        f.write("Id;Name;Kind;RaHours;DecDeg;Mag;Const;Aliases;SizeArcmin\n")
+        f.write("# Star distances: Hipparcos, the new reduction (van Leeuwen 2007), via VizieR I/311 and I/239\n")
+        f.write("Id;Name;Kind;RaHours;DecDeg;Mag;Const;Aliases;SizeArcmin;DistLy;BV\n")
         for row in stars + dso:
+            row = row + [""] * (11 - len(row))
             f.write(";".join(c.replace(";", ",") for c in row) + "\n")
     print(f"Wrote {OUT.relative_to(ROOT)}: {len(stars)} stars ({named} with proper names), "
           f"{len(dso)} deep-sky objects, {len(messier)} Messier, {len(caldwell)} Caldwell, "

@@ -146,4 +146,40 @@ public class CatalogTests
             Assert.InRange(p.DecDeg, -90, 90);
         });
     }
+
+    [Theory]
+    [InlineData("Sirius", 8.5, 8.7)]
+    [InlineData("Vega", 24.5, 25.5)]
+    [InlineData("Polaris", 400, 460)]
+    public void Stars_HaveTheirHipparcosDistance(string name, double minLy, double maxLy)
+    {
+        var star = Assert.IsType<FixedObject>(Catalog.Find(name));
+        Assert.InRange(star.DistanceLy!.Value, minLy, maxLy);
+    }
+
+    [Fact]
+    public void Stars_HaveColours_AndMostHaveDistances()
+    {
+        var stars = Catalog.Objects.OfType<FixedObject>().Where(o => o.Kind == ObjectKind.Star).ToList();
+        Assert.True(stars.Count(s => s.DistanceLy is not null) > stars.Count * 0.85);
+        Assert.InRange(((FixedObject)Catalog.Find("Betelgeuse")!).ColorIndex!.Value, 1.7, 1.9); // red
+        Assert.InRange(((FixedObject)Catalog.Find("Rigel")!).ColorIndex!.Value, -0.1, 0.0);     // blue-white
+        // Too far for Hipparcos to measure well: no distance rather than a wrong one.
+        Assert.Contains(stars, s => s.DistanceLy is null);
+    }
+
+    [Fact]
+    public void Load_ReadsDistanceAndColour_AndEmptyIsNull()
+    {
+        var csv = "Id;Name;Kind;RaHours;DecDeg;Mag;Const;Aliases;SizeArcmin;DistLy;BV\n" +
+                  "HR 1;One;Star;1;2;5.0;And;;;120;0.45\n" +
+                  "HR 2;Two;Star;1;2;5.0;And;;;;\n" +
+                  "M 1;Old;Nebula;1;2;8.4;Tau;;6\n"; // a row from before the new columns
+        var catalog = ObjectCatalog.Load(new StringReader(csv));
+        var one = (FixedObject)catalog.Find("One")!;
+        Assert.Equal((120.0, 0.45), (one.DistanceLy, one.ColorIndex));
+        var two = (FixedObject)catalog.Find("Two")!;
+        Assert.Equal((null, null), (two.DistanceLy, two.ColorIndex));
+        Assert.Null(((FixedObject)catalog.Find("M 1")!).DistanceLy);
+    }
 }

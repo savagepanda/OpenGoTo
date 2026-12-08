@@ -1,6 +1,7 @@
 using System.Globalization;
 using OpenGoTo.Core.Astronomy;
 using OpenGoTo.Core.Catalog;
+using OpenGoTo.Core.Map;
 using OpenGoTo.Core.Session;
 using OpenGoTo.Core.Weather;
 
@@ -27,6 +28,11 @@ public static class SkyData
                 ? t : DateTime.UtcNow;
             return rig.Context.InvokeAsync(() => Bodies(rig.Session.Site, when));
         });
+        desk.MapGet("/sky/coastlines", (HttpContext c) =>
+        {
+            c.Response.Headers.CacheControl = "private, max-age=86400";
+            return Results.Ok(new { lines = Coastlines.All });
+        });
         desk.MapGet("/sky/system", (HttpContext _, string? utc) =>
         {
             var when = DateTime.TryParse(utc, CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal, out var t)
@@ -44,7 +50,7 @@ public static class SkyData
     private static readonly Lock Gate = new();
 
     /// <summary>
-    /// Fixed objects as rows [id, name, kind, raHours, decDeg, mag, messier, starName], RA/Dec of
+    /// Fixed objects as rows [id, name, kind, raHours, decDeg, mag, messier, starName, distLy, bv], RA/Dec of
     /// date, rounded to ~1″; and the constellation figures as flat [ra, dec, ra, dec, ...] lines.
     /// </summary>
     private static object Catalog(ObjectCatalog catalog)
@@ -61,7 +67,8 @@ public static class SkyData
                 string? starName = isStar && o.Name != o.Id && !o.Name.StartsWith("HR", StringComparison.Ordinal) ? o.Name : null;
                 var eq = Transforms.PrecessFromJ2000(o.J2000, now);
                 rows.Add([o.Id, o.Name, o.Kind.ToString(), Math.Round(eq.RaHours, 6), Math.Round(eq.DecDeg, 5),
-                    o.Magnitude is { } m ? Math.Round(m, 2) : null, messier, starName]);
+                    o.Magnitude is { } m ? Math.Round(m, 2) : null, messier, starName,
+                    o.DistanceLy is { } d ? Math.Round(d, d < 100 ? 2 : 0) : null, o.ColorIndex]);
             }
             var lines = Constellations.All.SelectMany(f => f.Lines).Select(strip => strip.SelectMany(p =>
             {
