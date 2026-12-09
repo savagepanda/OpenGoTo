@@ -56,6 +56,19 @@ const COLORS = {
 };
 const FONT = '"Segoe UI", -apple-system, Roboto, sans-serif';
 
+/** How thick a galaxy's disc is for its width: the axis ratio of one seen edge on. */
+const GALAXY_THICKNESS = .2;
+/**
+ * A galaxy's light across its disc, out to the catalogued size (the 25 mag/arcsec² isophote) in a unit circle:
+ * a bright yellowish core, then a bluer disc that fades slowly, so it stays visible to the edge.
+ */
+function galaxyGlow(ctx) {
+  const g = ctx.createRadialGradient(0, 0, 0, 0, 0, 1);
+  for (const [at, rgb, alpha] of [[0, "255,240,215", .95], [.05, "255,232,200", .75], [.14, "240,228,245", .5], [.32, "215,215,255", .36],
+    [.6, "200,205,255", .27], [.85, "190,200,255", .18], [.95, "190,200,255", .08], [1, "190,200,255", 0]]) g.addColorStop(at, `rgba(${rgb},${alpha})`);
+  return g;
+}
+
 /** "4.2", "43", "1,300". */
 function fmt(x) { return x < 10 ? x.toFixed(1) : Math.round(x).toLocaleString("en-US"); }
 /** "1.3 light-seconds" for a distance in km. */
@@ -704,23 +717,65 @@ class CosmosView {
       if (!q || q[0] < -40 || q[1] < -40 || q[0] > this.w + 40 || q[1] > this.h + 40) continue;
       const c = KIND_COLORS[o.kind] || [200, 200, 210], mine = t && t.id === o.id, isSel = sel && sel.id === o.id, up = this.isUp(o.v);
       if (!up) { ctx.save(); ctx.globalAlpha *= .28; }
-      let r = o.messier ? 2.2 : 1.6;
+      let r = o.messier ? 2.2 : 1.6, dot = 1;
       if (o.kind === "Galaxy" && o.sizeArcmin > 0) {
         const px = o.distLy * Math.tan(o.sizeArcmin / 120 * D2R) / f.unit * cam.f / q[2];
-        if (px > 2.5) {
-          const g = ctx.createRadialGradient(q[0], q[1], 0, q[0], q[1], px);
-          g.addColorStop(0, `rgba(${c.join(",")},.75)`); g.addColorStop(.35, `rgba(${c.join(",")},.3)`); g.addColorStop(1, `rgba(${c.join(",")},0)`);
-          ctx.fillStyle = g; ctx.beginPath(); ctx.arc(q[0], q[1], px, 0, Math.PI * 2); ctx.fill();
-        }
+        if (px > 2.5) this.drawGalaxyDisc(id, o, q);
         r = Math.max(r, Math.min(px * .25, 4));
+        dot = clamp((6 - px) / 3, 0, 1); // past a few pixels across the disc's own core shows where it is
       }
-      ctx.fillStyle = `rgb(${c.join(",")})`; ctx.beginPath(); ctx.arc(q[0], q[1], r, 0, Math.PI * 2); ctx.fill();
+      if (dot > 0) {
+        ctx.save(); ctx.globalAlpha *= dot;
+        ctx.fillStyle = `rgb(${c.join(",")})`; ctx.beginPath(); ctx.arc(q[0], q[1], r, 0, Math.PI * 2); ctx.fill();
+        ctx.restore();
+      }
       if (isSel && !mine) { ctx.strokeStyle = COLORS.sel; ctx.lineWidth = 1.2; ctx.beginPath(); ctx.arc(q[0], q[1], r + 4, 0, Math.PI * 2); ctx.stroke(); }
       if (!up) ctx.restore();
       this.hits.push({ x: q[0], y: q[1], r: Math.max(5, r), id: o.id, name: o.name });
       if (!mine) this.labels.push({ text: isSel ? `${o.messier || o.name} · ${lyText(o.distLy)}${up ? "" : " (below the horizon)"}` : o.messier || o.name, x: q[0], y: q[1], offset: r + 4,
         color: isSel ? COLORS.sel : up ? COLORS.dim : "rgba(140,150,170,.45)", size: isSel ? 12 : 10.5, priority: isSel ? 90 : (o.messier ? 30 : 20) - (o.mag ?? 12) - (up ? 0 : 15) });
     }
+  }
+
+  /**
+   * A galaxy's disc in a level's frame: its centre and two radii square to each other, the major axis along
+   * the catalogue's position angle and the minor tilted out of the sky by the inclination its axis ratio
+   * gives (a disc GALAXY_THICKNESS as thick as it is wide; its far side is the one the minor axis's PA + 90°
+   * points to). Without a known shape, a face-on disc.
+   */
+  galaxyDisc(id, o) {
+    const key = `${id} ${o.id}`, known = (this.discs ||= new Map()).get(key);
+    if (known) return known;
+    const f = DEEP[id], n = o.v, radius = o.distLy * Math.tan(o.sizeArcmin / 120 * D2R) / f.unit;
+    const east = unit(cross([0, 0, 1], n)), north = cross(n, east), pa = (o.posAngle || 0) * D2R;
+    const major = add(mul(north, Math.cos(pa)), mul(east, Math.sin(pa))), across = add(mul(north, -Math.sin(pa)), mul(east, Math.cos(pa)));
+    const q = o.minorArcmin > 0 ? clamp(o.minorArcmin / o.sizeArcmin, 0, 1) : 1, q0 = GALAXY_THICKNESS;
+    const cosI = Math.sqrt(Math.max(0, (q * q - q0 * q0) / (1 - q0 * q0))), sinI = Math.sqrt(1 - cosI * cosI);
+    const m = v => f.m ? rows(f.m, v) : v;
+    const disc = { c: this.place(id, o), u: mul(m(major), radius), w: mul(m(add(mul(across, cosI), mul(n, sinI))), radius) };
+    this.discs.set(key, disc);
+    return disc;
+  }
+
+  /**
+   * A galaxy at its true size and shape: its disc projected (as the ellipse round its centre that the two radii
+   * span, thickened to the disc's own thickness seen edge on), bright in the middle and seen out to the edge.
+   */
+  drawGalaxyDisc(id, o, q) {
+    const ctx = this.ctx, cam = this.cam, d = this.galaxyDisc(id, o);
+    const ends = [add(d.c, d.u), sub(d.c, d.u), add(d.c, d.w), sub(d.c, d.w)].map(p => cam.project(p));
+    if (!ends.every(Boolean)) return;
+    const a = (ends[0][0] - ends[1][0]) / 2, c = (ends[0][1] - ends[1][1]) / 2, b = (ends[2][0] - ends[3][0]) / 2, e = (ends[2][1] - ends[3][1]) / 2;
+    // The ellipse [a b; c e] makes of the unit circle: its semi-axes and the angle of the longer.
+    const p = a * a + b * b, s = c * c + e * e, t = a * c + b * e, h = Math.hypot((p - s) / 2, t);
+    const long = Math.sqrt((p + s) / 2 + h), short = Math.sqrt(Math.max(0, (p + s) / 2 - h));
+    const q0 = GALAXY_THICKNESS, thick = Math.sqrt(short * short + q0 * q0 * (long * long - short * short));
+    if (long > 4 * Math.hypot(this.w, this.h)) return; // the camera is inside it
+    ctx.save(); ctx.globalCompositeOperation = "lighter";
+    ctx.translate(q[0], q[1]); ctx.rotate(Math.atan2(2 * t, p - s) / 2); ctx.scale(long, Math.max(thick, .5));
+    ctx.fillStyle = this.glow ||= galaxyGlow(ctx);
+    ctx.beginPath(); ctx.arc(0, 0, 1, 0, Math.PI * 2); ctx.fill();
+    ctx.restore();
   }
 
   // --- the Milky Way ----------------------------------------------------------------------------------------
@@ -826,7 +881,7 @@ class CosmosView {
       if (q) this.labels.push({ text: name, x: q[0], y: q[1] + 16, offset: 0, color: "rgba(170,185,220,.85)", size: 13, priority: 50 });
     }
     this.deepBeam("galaxies", info, b, t);
-    info.lines.push(`${this.withDistance().filter(o => o.kind === "Galaxy").length} galaxies with a known distance (the Messier and Caldwell ones), at their true size or at least a dot`);
+    info.lines.push(`${this.withDistance().filter(o => o.kind === "Galaxy").length} galaxies with a known distance (the Messier and Caldwell ones), at their true size and shape or at least a dot`);
     info.title = `Galaxies round the Milky Way · seen from ${lyText(len(cam.pos) * 1e6)} away`;
     return info;
   }

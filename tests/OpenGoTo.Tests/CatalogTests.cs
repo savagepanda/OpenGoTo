@@ -200,4 +200,19 @@ public class CatalogTests
         Assert.Equal((null, null), (two.DistanceLy, two.ColorIndex));
         Assert.Null(((FixedObject)catalog.Find("M 1")!).DistanceLy);
     }
+
+    [Fact]
+    public void Load_ReadsGalaxyShapes()
+    {
+        var m31 = (FixedObject)ObjectCatalog.LoadEmbedded().Find("M 31")!;
+        Assert.Equal((177.83, 69.66, 35.0), (m31.SizeArcmin, m31.MinorArcmin, m31.PositionAngleDeg));
+        var csv = "Id;Name;Kind;RaHours;DecDeg;Mag;Const;Aliases;SizeArcmin;DistLy;BV;MinorArcmin;PosAngle\n" +
+                  "G 1;Edge;Galaxy;1;2;9.0;And;;10;;;2;0\n" +
+                  "G 2;Old;Galaxy;1;2;9.0;And;;10\n"; // no shape: the columns left off
+        var catalog = ObjectCatalog.Load(new StringReader(csv));
+        var edge = (FixedObject)catalog.Find("Edge")!;
+        Assert.Equal((2.0, 0.0), (edge.MinorArcmin, edge.PositionAngleDeg));
+        var old = (FixedObject)catalog.Find("Old")!;
+        Assert.Equal((null, null), (old.MinorArcmin, old.PositionAngleDeg));
+    }
 }

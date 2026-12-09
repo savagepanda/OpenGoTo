@@ -14,9 +14,11 @@ Inputs (data/raw):
 and data/distances.csv, the hand-compiled distances to the Messier and Caldwell objects.
 
 Output columns (semicolon separated, J2000 coordinates):
-  Id;Name;Kind;RaHours;DecDeg;Mag;Const;Aliases;SizeArcmin;DistLy;BV
+  Id;Name;Kind;RaHours;DecDeg;Mag;Const;Aliases;SizeArcmin;DistLy;BV;MinorArcmin;PosAngle
 Aliases is a '|' separated list of extra searchable names. SizeArcmin is the deep-sky object's
-major axis (OpenNGC MajAx), empty when unknown and for stars. DistLy is a star's distance in
+major axis (OpenNGC MajAx), empty when unknown and for stars; MinorArcmin is its minor axis (MinAx)
+and PosAngle the major axis's position angle in degrees, north through east (PosAng), each empty when
+unknown, and left off the rows that have neither. DistLy is a star's distance in
 light-years from its Hipparcos parallax, empty when the parallax is too small or too uncertain to
 give one (under 0.2 mas, or an error over 20% of it), and a deep-sky object's from data/distances.csv. BV is a star's B-V colour index.
 
@@ -260,7 +262,10 @@ def deep_sky_rows():
                     all_aliases.append(a)
             const = CONSTELLATION_FIXES.get(r["Const"], r["Const"])
             size = fmt(float(r["MajAx"]), 2) if r["MajAx"].strip() else ""
-            rows.append([ident, name, kind, fmt(ra, 6), fmt(dec, 5), mag, const, "|".join(all_aliases), size])
+            minor = fmt(float(r["MinAx"]), 2) if size and r["MinAx"].strip() else ""
+            angle = fmt(float(r["PosAng"]), 0) if size and r["PosAng"].strip() else ""
+            # DistLy and BV (columns 9 and 10) stay empty here: apply_distances fills in the distances.
+            rows.append([ident, name, kind, fmt(ra, 6), fmt(dec, 5), mag, const, "|".join(all_aliases), size, "", "", minor, angle])
     return rows, seen_messier
 
 
@@ -564,9 +569,11 @@ def main() -> int:
         f.write("# Abell planetary nebulae: Strasbourg-ESO Catalogue of Galactic PNe (Acker et al. 1992), via VizieR V/84\n")
         f.write("# Sharpless HII regions: Sharpless (1959), via VizieR VII/20\n")
         f.write("# Star distances: Hipparcos, the new reduction (van Leeuwen 2007), via VizieR I/311 and I/239\n")
-        f.write("Id;Name;Kind;RaHours;DecDeg;Mag;Const;Aliases;SizeArcmin;DistLy;BV\n")
+        f.write("Id;Name;Kind;RaHours;DecDeg;Mag;Const;Aliases;SizeArcmin;DistLy;BV;MinorArcmin;PosAngle\n")
         for row in stars + dso:
             row = row + [""] * (11 - len(row))
+            if not any(row[11:]):
+                row = row[:11]  # no shape: the row as before the shape columns
             f.write(";".join(c.replace(";", ",") for c in row) + "\n")
     print(f"Wrote {OUT.relative_to(ROOT)}: {len(stars)} stars ({named} with proper names), "
           f"{len(dso)} deep-sky objects, {len(messier)} Messier, {len(caldwell)} Caldwell, "

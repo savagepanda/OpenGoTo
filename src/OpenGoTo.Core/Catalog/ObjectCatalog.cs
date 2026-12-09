@@ -60,9 +60,9 @@ public sealed class ObjectCatalog
             double? mag = c[5].Length > 0 ? double.Parse(c[5], CultureInfo.InvariantCulture) : null;
             var aliases = c[7].Split('|', StringSplitOptions.RemoveEmptyEntries);
             double? Column(int i) => c.Length > i && c[i].Length > 0 ? double.Parse(c[i], CultureInfo.InvariantCulture) : null;
-            double? size = Column(8), distance = Column(9);
+            double? size = Column(8), distance = Column(9), minor = Column(11);
             objects.Add(new FixedObject(c[0], c[1], kind, coords, mag, c[6], aliases, size > 0 ? size : null,
-                distance > 0 ? distance : null, Column(10)));
+                distance > 0 ? distance : null, Column(10), minor > 0 ? minor : null, Column(12)));
         }
         return new ObjectCatalog(objects);
     }

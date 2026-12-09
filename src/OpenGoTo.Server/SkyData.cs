@@ -51,7 +51,8 @@ public static class SkyData
 
     /// <summary>
     /// Fixed objects as rows [id, name, kind, raHours, decDeg, mag, messier, starName, distLy, bv, sizeArcmin], RA/Dec of
-    /// date, rounded to ~1″; and the constellation figures as flat [ra, dec, ra, dec, ...] lines.
+    /// date, rounded to ~1″, with [minorArcmin, posAngleDeg] after them for the objects whose shape is known; and the
+    /// constellation figures as flat [ra, dec, ra, dec, ...] lines.
     /// </summary>
     private static object Catalog(ObjectCatalog catalog)
     {
@@ -66,9 +67,10 @@ public static class SkyData
                 string? messier = o.Aliases.FirstOrDefault(a => a.StartsWith("M ", StringComparison.Ordinal));
                 string? starName = isStar && o.Name != o.Id && !o.Name.StartsWith("HR", StringComparison.Ordinal) ? o.Name : null;
                 var eq = Transforms.PrecessFromJ2000(o.J2000, now);
-                rows.Add([o.Id, o.Name, o.Kind.ToString(), Math.Round(eq.RaHours, 6), Math.Round(eq.DecDeg, 5),
+                object?[] row = [o.Id, o.Name, o.Kind.ToString(), Math.Round(eq.RaHours, 6), Math.Round(eq.DecDeg, 5),
                     o.Magnitude is { } m ? Math.Round(m, 2) : null, messier, starName,
-                    o.DistanceLy is { } d ? Math.Round(d, d < 100 ? 2 : 0) : null, o.ColorIndex, o.SizeArcmin]);
+                    o.DistanceLy is { } d ? Math.Round(d, d < 100 ? 2 : 0) : null, o.ColorIndex, o.SizeArcmin];
+                rows.Add(o.MinorArcmin is null && o.PositionAngleDeg is null ? row : [.. row, o.MinorArcmin, o.PositionAngleDeg]);
             }
             var lines = Constellations.All.SelectMany(f => f.Lines).Select(strip => strip.SelectMany(p =>
             {
