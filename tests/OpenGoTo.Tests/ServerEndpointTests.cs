@@ -62,6 +62,22 @@ public sealed class ServerEndpointTests : IAsyncLifetime
         }
         using (var phone = await plain.GetAsync("r/main/phone")) Assert.Equal(HttpStatusCode.OK, phone.StatusCode);
         using (var asset = await plain.GetAsync("r/main/assets/secrets.json")) Assert.Equal(HttpStatusCode.NotFound, asset.StatusCode);
+        // The maps of the Sun, Moon and planets: images, with an entity tag so a browser asks only whether one has changed.
+        string etag;
+        using (var map = await plain.GetAsync("r/main/assets/textures/moon.jpg"))
+        {
+            Assert.Equal(HttpStatusCode.OK, map.StatusCode);
+            Assert.Equal("image/jpeg", map.Content.Headers.ContentType?.MediaType);
+            etag = map.Headers.ETag!.Tag;
+        }
+        using (var again = new HttpRequestMessage(HttpMethod.Get, "r/main/assets/textures/moon.jpg"))
+        {
+            again.Headers.IfNoneMatch.Add(new System.Net.Http.Headers.EntityTagHeaderValue(etag));
+            using var r = await plain.SendAsync(again);
+            Assert.Equal(HttpStatusCode.NotModified, r.StatusCode);
+        }
+        using (var ring = await plain.GetAsync("r/main/assets/textures/saturn-ring.png")) Assert.Equal("image/png", ring.Content.Headers.ContentType?.MediaType);
+        using (var text = await plain.GetAsync("r/main/assets/textures.moon.jpg")) Assert.Equal(HttpStatusCode.NotFound, text.StatusCode);
         using (var other = await plain.GetAsync("r/nobody/")) Assert.Equal(HttpStatusCode.NotFound, other.StatusCode);
     }
 

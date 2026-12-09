@@ -41,6 +41,10 @@ How much artificial light brightens the sky at each place comes from the World A
 
 The stars of the sky darkness test's charts (all of the catalogue down to magnitude 6.5), made by `tools/build_starfield.py`, from the same catalogue and source as the star rows above.
 
+### Solar System Scope: `src/OpenGoTo.Server/Pages/textures` (maps of the Sun, Moon and planets)
+
+The maps wrapped round the Sun, the Moon, the planets and Saturn's rings are from [Solar System Scope](https://www.solarsystemscope.com/textures/) by INOVE, licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). They were changed from the original: `tools/build_textures.py` scaled some down, re-encoded them and averaged the rings' strip into one row. The changed maps are under CC BY 4.0 too; keep this attribution if you redistribute them.
+
 ### d3-celestial: `src/OpenGoTo.Core/Data/constellations.txt`
 
 Constellation figures and names are converted from [d3-celestial](https://github.com/ofrohn/d3-celestial) by `tools/build_constellations.py`.

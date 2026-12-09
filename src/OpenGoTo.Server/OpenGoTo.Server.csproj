@@ -20,6 +20,8 @@
   <ItemGroup>
     <!-- The pages are embedded, so the server is one folder (or one file) with nothing to lose. -->
     <EmbeddedResource Include="Pages\*.html;Pages\*.js;Pages\*.css" />
+    <!-- The maps wrapped round the Sun, the Moon and the planets (tools/build_textures.py). -->
+    <EmbeddedResource Include="Pages\textures\*.jpg;Pages\textures\*.png" />
   </ItemGroup>
 
   <ItemGroup>

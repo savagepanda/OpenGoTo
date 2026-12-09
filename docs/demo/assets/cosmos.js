@@ -167,6 +167,7 @@ class CosmosView {
     this.fade = null; // { image, until } while one level gives way to another
     this.dirty = true;
     this.lastDraw = 0; this.lastDrawnMs = 0;
+    if (window.Globes) Globes.onLoad(() => { this.dirty = true; }); // draw the globes once their maps arrive
     new ResizeObserver(() => this.resize()).observe(area);
     this.wire();
     this.resize();
@@ -396,7 +397,8 @@ class CosmosView {
       if (!moon) return;
       const r = this.shown(moon, moonR, 3), up = this.isUp(sub(moon, site));
       if (!up) { ctx.save(); ctx.globalAlpha *= .35; }
-      const s = drawSphere(ctx, cam, moon, r, sunDir, "rgb(190,186,175)", "rgba(10,10,14,.92)");
+      const s = globe(ctx, cam, moon, r, "Moon", { ms, sun: sunDir })
+        || drawSphere(ctx, cam, moon, r, sunDir, "rgb(190,186,175)", "rgba(10,10,14,.92)");
       if (!up) ctx.restore();
       if (s) this.hit(s, { id: "Moon", name: "Moon" }, 15, up ? "The Moon" : "The Moon (below the horizon)", up ? COLORS.label : COLORS.dim);
     };
@@ -456,7 +458,9 @@ class CosmosView {
   /** The globe: oceans, the grid of latitude and longitude, the night side and a thin atmosphere. */
   drawGlobe(ms, sunDir) {
     const ctx = this.ctx, cam = this.cam, gmst = M.gmstDeg(ms);
-    const disc = drawSphere(ctx, cam, [0, 0, 0], 1, null, COLORS.ocean, null);
+    // Its map, lit by the Sun with the cities' lights on the night side; else a plain ocean, darkened below.
+    const mapped = globe(ctx, cam, [0, 0, 0], 1, "Earth", { ms, gmst, sun: sunDir, ambient: .1 });
+    const disc = mapped || drawSphere(ctx, cam, [0, 0, 0], 1, null, COLORS.ocean, null);
     if (!disc) return;
     const ll = (lat, lon) => [cosD(lat) * cosD(lon + gmst), cosD(lat) * sinD(lon + gmst), sinD(lat)];
     const front = p => dot(p, sub(cam.pos, p)) > 0;
@@ -467,13 +471,13 @@ class CosmosView {
       this.polyline(Array.from({ length: 73 }, (_, i) => ll(lat, i * 5)), front);
     }
     // The coastlines (Natural Earth).
-    ctx.strokeStyle = "rgba(200,225,180,.8)"; ctx.lineWidth = 1.1;
+    ctx.strokeStyle = mapped ? "rgba(230,240,220,.35)" : "rgba(200,225,180,.8)"; ctx.lineWidth = mapped ? .8 : 1.1;
     for (const flat of this.coast || []) {
       const pts = [];
       for (let i = 0; i < flat.length; i += 2) pts.push(ll(flat[i + 1], flat[i]));
       this.polyline(pts, front);
     }
-    if (sunDir) drawSphere(ctx, cam, [0, 0, 0], 1, sunDir, null, COLORS.night);
+    if (sunDir && !mapped) drawSphere(ctx, cam, [0, 0, 0], 1, sunDir, null, COLORS.night); // (the map is lit already)
     // A thin glow of air round the edge.
     // (Clear inside: a radial gradient fills within its inner circle with its first colour.)
     const g = ctx.createRadialGradient(disc.x, disc.y, disc.r * .9, disc.x, disc.y, disc.r * 1.06);
@@ -553,7 +557,8 @@ class CosmosView {
       const fromEarth = o.name === "Earth" ? null : (this.sky.body && this.sky.body(o.name) || {}).v, up = !fromEarth || this.isUp(fromEarth);
       if (!up) { ctx.save(); ctx.globalAlpha *= .35; }
       if (o.name === "Sun") s = drawSun(ctx, cam, o.p, r);
-      else s = drawSphere(ctx, cam, o.p, r, unit(mul(o.p, -1)), `rgb(${c.join(",")})`, "rgba(6,8,14,.9)");
+      else s = globe(ctx, cam, o.p, r, o.name, { ms, toWorld: eqToEcl, sun: unit(mul(o.p, -1)), gmst: o.name === "Earth" ? M.gmstDeg(ms) : null })
+        || drawSphere(ctx, cam, o.p, r, unit(mul(o.p, -1)), `rgb(${c.join(",")})`, "rgba(6,8,14,.9)");
       if (!up) ctx.restore();
       if (!s) continue;
       this.hit(s, { id: o.name, name: o.label }, o.name === "Earth" ? 60 : o.name === "Sun" ? 70 : 40 - (up ? 0 : 10), o.label, o.name === "Earth" ? "rgb(140,190,255)" : up ? COLORS.label : COLORS.dim);
@@ -1208,7 +1213,10 @@ function run(pts, flags) {
   for (let k = 0; k < n && flags[(start + k) % n]; k++) out.push(pts[(start + k) % n]);
   return out;
 }
-/** The Sun: a bright disc with a glow. */
+/** A body as a globe in its map (globe.js), or null (the caller then draws a plain disc). */
+function globe(ctx, cam, c, r, name, opts) { return window.Globes ? Globes.draw(ctx, cam, c, r, name, opts) : null; }
+const eqToEcl = v => rows(EQ_TO_ECL, v);
+/** The Sun: its globe (or a bright disc) with a glow. */
 function drawSun(ctx, cam, c, r) {
   const q = cam.project(c);
   if (!q) return null;
@@ -1216,7 +1224,7 @@ function drawSun(ctx, cam, c, r) {
   const g = ctx.createRadialGradient(q[0], q[1], R * .5, q[0], q[1], R * 3.2);
   g.addColorStop(0, "rgba(255,230,140,.55)"); g.addColorStop(1, "rgba(255,200,80,0)");
   ctx.fillStyle = g; ctx.beginPath(); ctx.arc(q[0], q[1], R * 3.2, 0, Math.PI * 2); ctx.fill();
-  ctx.fillStyle = "rgb(255,240,190)"; ctx.beginPath(); ctx.arc(q[0], q[1], R, 0, Math.PI * 2); ctx.fill();
+  if (!globe(ctx, cam, c, r, "Sun", { toWorld: eqToEcl })) { ctx.fillStyle = "rgb(255,240,190)"; ctx.beginPath(); ctx.arc(q[0], q[1], R, 0, Math.PI * 2); ctx.fill(); }
   return { x: q[0], y: q[1], r: R };
 }
 

@@ -118,6 +118,8 @@ const C = {
 };
 const bodyColors = { Sun: [255, 230, 120], Moon: [235, 230, 215], Mercury: [190, 175, 160], Venus: [255, 245, 210], Mars: [255, 120, 80],
   Jupiter: [240, 215, 170], Saturn: [235, 210, 140], Uranus: [160, 230, 235], Neptune: [130, 160, 255] };
+/** The planets' apparent diameters (arc seconds) near their average, for answers that don't give one. */
+const TYPICAL_DIAM = { Mercury: 7, Venus: 25, Mars: 10, Jupiter: 42, Saturn: 17, Uranus: 3.7, Neptune: 2.3 };
 const FONT = '"Segoe UI", -apple-system, Roboto, sans-serif';
 /** How much scrolling out past the widest view leaves the field for space: about four notches of a mouse wheel. */
 const PUSH_OUT = 400;
@@ -498,6 +500,7 @@ class SkyView {
     this.wire();
     this.resize();
     setInterval(() => { this.rebuildGuide(); this.invalidate(); }, 2000);
+    if (window.Globes) Globes.onLoad(() => this.invalidate()); // draw the globes once their maps arrive
   }
 
   get chartMs() { return Date.now() + this.timeOffset * 3600e3; }
@@ -825,10 +828,24 @@ class SkyView {
       }
     }
 
-    // Sun, Moon and planets.
+    // Sun, Moon and planets: globes in their maps (globe.js) once they show as more than a dot.
     let moonLight = 0;
     const glows = [];
     const sunDir = S(sunHz);
+    const globeCam = { pos: [0, 0, 0], right: cam.right, up: cam.up, fwd: cam.fwd, f: cam.focal, cx: w / 2, cy: h / 2 };
+    const toWorld = v => S(apply(m, v));
+    // A globe r pixels across in direction dir: one radius, as far off as makes it that size.
+    const globe = (b, dir, r, opts) => {
+      if (!window.Globes) return null;
+      const far = 1 / Math.sin(Math.atan(r / cam.focal));
+      // Lit from where the Sun is seen from it: its phase angle (from the lit fraction) round towards the Sun.
+      let sun = null;
+      if (b.body !== "Sun") {
+        const t = sub(sunDir, mul(dir, dot(sunDir, dir))), cosI = clamp(2 * b.illum - 1, -1, 1);
+        sun = add(mul(dir, -cosI), mul(len(t) > 1e-9 ? unit(t) : [0, 1, 0], Math.sqrt(1 - cosI * cosI)));
+      }
+      return Globes.draw(ctx, globeCam, mul(dir, far), 1, b.body, { toWorld, ms, sun, ...opts });
+    };
     for (const b of this.bodies || []) {
       const hz = apply(m, b.v);
       if (b.body === "Moon" && hz[2] > 0) moonLight = b.illum * clamp(hz[2] * 4, 0, 1);
@@ -839,17 +856,21 @@ class SkyView {
       if (b.body === "Sun") {
         r = Math.max(7, pxPerDeg * .2666);
         this.glow(ctx, p, r * 3.5, [255, 220, 120], .47);
-        ctx.fillStyle = rgba(bodyColors.Sun); ctx.beginPath(); ctx.arc(p[0], p[1], r, 0, Math.PI * 2); ctx.fill();
+        if (!globe(b, dir, r)) { ctx.fillStyle = rgba(bodyColors.Sun); ctx.beginPath(); ctx.arc(p[0], p[1], r, 0, Math.PI * 2); ctx.fill(); }
         glows.push({ p, r: Math.max(60, pxPerDeg * 14), c: [255, 245, 225], s: .75 });
       } else if (b.body === "Moon") {
         r = Math.max(7, pxPerDeg * .259);
-        this.moon(ctx, p, r, b.illum, dir, sunDir);
+        if (!globe(b, dir, r, { ambient: .2 })) this.moon(ctx, p, r, b.illum, dir, sunDir);
         glows.push({ p, r: Math.max(45, pxPerDeg * 9), c: [225, 228, 235], s: .55 * b.illum });
       } else {
-        r = clamp(2.6 + (1.5 - b.mag) * .7, 2.6, 6.5);
-        if (b.mag < -1) this.glow(ctx, p, r * 2.6, [200, 215, 255], .35);
-        ctx.fillStyle = rgba(bodyColors[b.body]); ctx.beginPath(); ctx.arc(p[0], p[1], r, 0, Math.PI * 2); ctx.fill();
-        if (b.body === "Saturn") { ctx.strokeStyle = rgba(bodyColors.Saturn); ctx.lineWidth = 1; ctx.beginPath(); ctx.ellipse(p[0], p[1], r * 2.1, r * .8, 0, 0, Math.PI * 2); ctx.stroke(); }
+        // A dot by its brightness; zoomed in until its globe is about as big, the globe at its true size.
+        const dotR = clamp(2.6 + (1.5 - b.mag) * .7, 2.6, 6.5), trueR = (b.diam || TYPICAL_DIAM[b.body] || 0) / 7200 * pxPerDeg;
+        r = Math.max(dotR, trueR);
+        if (b.mag < -1) this.glow(ctx, p, r * 2.6, [200, 215, 255], trueR > dotR ? .2 : .35);
+        if (!(trueR > dotR * .8 && globe(b, dir, r))) {
+          ctx.fillStyle = rgba(bodyColors[b.body]); ctx.beginPath(); ctx.arc(p[0], p[1], r, 0, Math.PI * 2); ctx.fill();
+          if (b.body === "Saturn") { ctx.strokeStyle = rgba(bodyColors.Saturn); ctx.lineWidth = 1; ctx.beginPath(); ctx.ellipse(p[0], p[1], r * 2.1, r * .8, 0, 0, Math.PI * 2); ctx.stroke(); }
+        }
       }
       const obj = { id: b.id, name: b.name, kind: b.body === "Sun" ? "Sun" : b.body === "Moon" ? "Moon" : "Planet", body: true, v: b.v };
       this.hits.push({ x: p[0], y: p[1], r, o: obj, mag: b.mag - 10 }); // planets win ties

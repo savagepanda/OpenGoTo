@@ -298,7 +298,8 @@ src/OpenGoTo.Core     Astronomy, catalogue, mount protocols, simulators, the app
   Data/skyglow.bin            Generated light-pollution map (embedded resource; CC BY-NC 4.0)
   Data/starfield.txt          Generated star list to magnitude 6.5 for the star-count charts (embedded resource)
 src/OpenGoTo.Server   The server: telescopes (rigs), the browser UI's API (DeskApi), sharing between telescopes (StarParty), map tiles
-  Pages/                      server.html, desk.html/.css/.js, sky.js (sky view), map.js (embedded)
+  Pages/                      server.html, desk.html/.css/.js, sky.js (sky view), cosmos.js (space), globe.js (the Sun, Moon and
+                              planets as globes in their maps, textures/), map.js (embedded)
 deploy/                       systemd unit and install scripts (Linux), Windows service installer
 tools/publish-server.ps1      Builds the server for each platform into artifacts/server
 docs/                         The project page (GitHub Pages) and its screenshots
@@ -310,6 +311,7 @@ tools/build_catalog.py        Rebuilds Data/catalog.csv from the raw catalogues
 tools/build_constellations.py Rebuilds Data/constellations.txt from d3-celestial
 tools/build_skyglow.py        Rebuilds Data/skyglow.bin from the World Atlas of light pollution
 tools/build_starfield.py      Rebuilds Data/starfield.txt from the Bright Star Catalogue
+tools/build_textures.py       Rebuilds Pages/textures, the maps of the Sun, Moon and planets
 tools/helpvideos/             Films the help clips on the simulator (see its README)
 tools/demo/                   Records a server's answers for the demo (record.py) and builds docs/demo (build.py, demo.js)
 ```
@@ -438,6 +440,14 @@ The star field uses the same star file as the catalogue (see [Rebuilding the cat
 
 ```powershell
 python -I tools/build_starfield.py
+```
+
+### Rebuilding the maps of the Sun, Moon and planets
+
+Download the 2k maps the script lists from [Solar System Scope](https://www.solarsystemscope.com/textures/) into `data/raw/textures`, then (it needs Pillow):
+
+```powershell
+python -P tools/build_textures.py
 ```
 
 ### Rebuilding the demo

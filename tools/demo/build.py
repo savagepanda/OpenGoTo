@@ -69,8 +69,11 @@ def main():
     js = replace(js, "tileUrl: (z, x, y) => `api/desk/tiles/${z}/${x}/${y}?k=${encodeURIComponent(KEY)}`",
                  "tileUrl: (z, x, y) => `https://tile.openstreetmap.org/${z}/${x}/${y}.png`", "desk.js")
     write(os.path.join(OUT, "assets", "desk.js"), js)
-    for name in ("sky.js", "cosmos.js", "map.js", "camera.js", "desk.css"):
+    for name in ("globe.js", "sky.js", "cosmos.js", "map.js", "camera.js", "desk.css"):
         shutil.copyfile(os.path.join(PAGES, name), os.path.join(OUT, "assets", name))
+    textures = os.path.join(OUT, "assets", "textures")
+    shutil.rmtree(textures, ignore_errors=True)
+    shutil.copytree(os.path.join(PAGES, "textures"), textures)
     for name in ("demo.js", "demo.css"):
         shutil.copyfile(os.path.join(ROOT, "tools", "demo", name), os.path.join(OUT, name))
     print("Built", OUT)

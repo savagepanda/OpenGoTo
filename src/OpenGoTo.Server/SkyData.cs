@@ -100,6 +100,8 @@ public static class SkyData
                 dec = Math.Round(p.EquatorialOfDate.DecDeg, 5),
                 mag = Math.Round(p.Magnitude, 2),
                 illum = Math.Round(p.IlluminatedFraction, 4),
+                // The globe's apparent diameter (arc seconds), so the sky can draw it at its true size close in.
+                diam = p.DistanceAu > 0 ? Math.Round(2 * Math.Atan(SolarSystem.EquatorialDiameterKm(b) / 2 / (p.DistanceAu * 149_597_870.7)) * 180 / Math.PI * 3600, 2) : 0,
             };
         }).ToList(),
     };

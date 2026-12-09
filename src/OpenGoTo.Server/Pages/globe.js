@@ -1,0 +1,329 @@
+"use strict";
+// The Sun, the Moon and the planets as globes wrapped in their maps (tools/build_textures.py), lit by the Sun,
+// turned the way they turn, Jupiter and Saturn squashed at the poles and Saturn in its rings, with the rings'
+// shadow on the globe and the globe's on the rings. Drawn with WebGL2 on a canvas of its own, then copied
+// onto the 2D canvas of the view that asked, so the sky view and the zoomed-out view share it.
+//
+// Each pixel casts its ray from the view's pinhole camera at the body, so a globe is right however close
+// the camera comes and wherever it is on the screen. Globes.draw returns null when it can't draw yet (no
+// WebGL2, or the map still loading): the caller then draws its plain disc.
+
+(() => {
+const D2R = Math.PI / 180;
+const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+const add = (a, b) => [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
+const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+const mul = (a, k) => [a[0] * k, a[1] * k, a[2] * k];
+const len = a => Math.hypot(a[0], a[1], a[2]);
+const unit = a => { const l = len(a) || 1; return [a[0] / l, a[1] / l, a[2] / l]; };
+const eqVector = (raDeg, decDeg) => [Math.cos(decDeg * D2R) * Math.cos(raDeg * D2R), Math.cos(decDeg * D2R) * Math.sin(raDeg * D2R), Math.sin(decDeg * D2R)];
+
+// Where each body's north pole points (RA, Dec, J2000) and how far its prime meridian has turned (W, degrees,
+// d days from J2000), from the IAU's report on cartographic coordinates (Archinal et al. 2018), without the
+// small periodic terms. Flattening as Core's SolarSystem.Flattening.
+const BODIES = {
+  Sun: { map: "sun.jpg", ra: 286.13, dec: 63.87, w: d => 84.176 + 14.1844 * d, glow: true },
+  Moon: { map: "moon.jpg", ra: 269.9949, dec: 66.5392, w: d => 38.3213 + 13.17635815 * d, dusty: true },
+  Mercury: { map: "mercury.jpg", ra: 281.0103, dec: 61.4155, w: d => 329.5988 + 6.1385108 * d, dusty: true },
+  Venus: { map: "venus.jpg", ra: 272.76, dec: 67.16, w: d => 160.2 - 1.4813688 * d },
+  Earth: { map: "earth.jpg", night: "earth-night.jpg", ra: 0, dec: 90, w: d => 190.147 + 360.9856235 * d },
+  Mars: { map: "mars.jpg", ra: 317.269, dec: 54.433, w: d => 176.63 + 350.89198226 * d },
+  Jupiter: { map: "jupiter.jpg", ra: 268.057, dec: 64.495, w: d => 284.95 + 870.536 * d, flat: .0649 },
+  Saturn: { map: "saturn.jpg", ra: 40.589, dec: 83.537, w: d => 38.9 + 810.7939024 * d, flat: .098, ring: [74500 / 60268, 140220 / 60268] },
+  Uranus: { map: "uranus.jpg", ra: 257.311, dec: -15.175, w: d => 203.81 - 501.1600928 * d, flat: .023 },
+  Neptune: { map: "neptune.jpg", ra: 299.36, dec: 43.46, w: d => 249.978 + 541.1397757 * d, flat: .017 },
+};
+
+/**
+ * The body's own axes in the equator's frame (J2000) at time ms: x to its prime meridian, z to its north pole.
+ * For the Earth, `gmstDeg` (if given) puts the meridian of Greenwich where the view's coastlines have it.
+ */
+function bodyAxes(name, ms, gmstDeg) {
+  const b = BODIES[name], d = ms / 86400000 + 2440587.5 - 2451545;
+  const z = eqVector(b.ra, b.dec);
+  const n = cross([0, 0, 1], z);                                 // where its equator crosses the Earth's, going north
+  const node = len(n) < 1e-9 ? [0, 1, 0] : unit(n);
+  const w = (name === "Earth" && gmstDeg != null ? gmstDeg - 90 : b.w(d)) * D2R;
+  const x = add(mul(node, Math.cos(w)), mul(cross(z, node), Math.sin(w)));
+  return [x, cross(z, x), z];
+}
+
+const VERT = `#version 300 es
+in vec2 aPos;
+in vec3 aRay;
+out vec3 vRay;
+void main() { vRay = aRay; gl_Position = vec4(aPos, 0., 1.); }`;
+
+// The view frame: x right, y up, z towards the camera, the body's centre at the origin and the camera at (0, 0, L)
+// in body radii. Worked so nothing large is subtracted from anything large: L can be a million.
+const FRAG = `#version 300 es
+precision highp float;
+in vec3 vRay;
+out vec4 outColor;
+uniform float uL;          // the camera's distance, in the body's equatorial radii
+uniform vec3 uPole;        // the body's north pole (view frame)
+uniform float uK;          // 1/(1 - flattening) - 1: how much to stretch along the pole to make the globe round
+uniform mat3 uBody;        // view frame -> the body's own frame (rows: its x, y, z)
+uniform vec3 uSun;         // towards the Sun (view frame)
+uniform int uMode;         // 0 lit by the Sun, 1 shining (the Sun), 2 lit without shadow
+uniform float uAmbient;    // how much of the night side shows
+uniform bool uDusty;       // airless and dusty (the Moon, Mercury): as bright at the limb as in the middle at full
+uniform sampler2D uMap;
+uniform bool uHasNight;
+uniform sampler2D uNight;  // the Earth's lights at night
+uniform bool uHasRing;
+uniform sampler2D uRing;
+uniform vec2 uRingR;       // the rings' inner and outer radii
+
+vec3 S(vec3 a) { return a + uK * dot(a, uPole) * uPole; }
+vec3 Sinv(vec3 a) { return a - uK / (1. + uK) * dot(a, uPole) * uPole; }
+
+// Where p (on the unit sphere of the stretched frame) is on a map: longitude 0 in the middle, north at the top.
+vec2 mapAt(vec3 p) {
+  vec3 b = uBody * p;
+  float lon = atan(b.y, b.x) / 6.2831853, lat = asin(clamp(b.z, -1., 1.)) / 3.1415927;
+  // Two longitudes, one with its seam at 180°, one at 0°: take the one that doesn't jump in this pixel.
+  float u1 = fract(lon + .5), u2 = fract(lon) - .5;
+  return vec2(fwidth(u1) <= fwidth(u2) + 1e-6 ? u1 : u2, .5 - lat);
+}
+
+// The rings' opacity and colour where a ray from p (view frame) towards the Sun crosses their plane.
+float ringShadow(vec3 p) {
+  float dp = dot(uSun, uPole);
+  if (!uHasRing || abs(dp) < 1e-5) return 0.;
+  float t = -dot(p, uPole) / dp;
+  if (t <= 0.) return 0.;
+  float r = length(p + t * uSun);
+  if (r < uRingR.x || r > uRingR.y) return 0.;
+  return texture(uRing, vec2((r - uRingR.x) / (uRingR.y - uRingR.x), .5)).a;
+}
+
+void main() {
+  vec3 d = normalize(vRay);
+  vec3 oxd = uL * vec3(-d.y, d.x, 0.);                  // o × d, o = (0, 0, L)
+  vec3 dp = S(d);
+  float dl = length(dp);
+  vec3 dh = dp / dl;
+  vec3 m = (1. + uK) * Sinv(oxd) / dl;                  // o' × d̂' in the stretched frame, where the globe is round
+  float h2 = dot(m, m);
+  vec4 globe = vec4(0.);
+  float globeDepth = 1e30;
+  vec3 pS = cross(dh, m) - sqrt(max(1. - h2, 0.)) * dh;  // where the ray meets the globe (stretched frame)
+  vec3 p = Sinv(pS);                                    // and in the view frame
+  if (h2 < 1. && dot(p, d) > uL * d.z) {                // (and in front of the camera)
+    globeDepth = dot(p, d);
+    vec2 uv = mapAt(pS);
+    vec3 n = normalize(S(pS));
+    vec3 col = texture(uMap, uv).rgb;
+    float mu = max(dot(n, -d), 0.);
+    if (uMode == 1) {
+      // A warm white with a little of the map's granulation, darker towards the limb as it looks.
+      float l = dot(col, vec3(.3, .59, .11));
+      col = vec3(1., .86, .56) * (1. + .3 * (l - .5)) * (.55 + .5 * pow(mu, .45)) * 1.15;
+    } else if (uMode == 0) {
+      float mu0 = dot(n, uSun);
+      float light = uDusty ? 2. * max(mu0, 0.) / (max(mu0, 0.) + mu + 1e-4) : max(mu0, 0.) * 1.1 + .05 * smoothstep(-.1, .1, mu0);
+      light *= smoothstep(-.06, .08, mu0);
+      light *= 1. - .85 * ringShadow(p);
+      col = max(col * light, col * uAmbient + .14 * pow(1. - mu, 4.));   // (a faint rim, so a night side still shows)
+      if (uHasNight) col += texture(uNight, uv).rgb * vec3(1., .85, .6) * (1. - smoothstep(-.12, .05, mu0)) * 1.3;
+    }
+    // Soft at the limb: cover by how far inside it the pixel is.
+    float cover = clamp((1. - h2) / max(fwidth(h2), 1e-6), 0., 1.);
+    globe = vec4(col * cover, cover);
+  }
+  outColor = globe;
+  if (uHasRing) {
+    float dn = dot(d, uPole);
+    if (abs(dn) > 1e-6 && -uL * uPole.z / dn > 0.) {
+      vec3 x = cross(uPole, oxd) / dn;                  // where the ray crosses the rings' plane
+      float r = length(x);
+      if (r > uRingR.x && r < uRingR.y) {
+        vec4 ring = texture(uRing, vec2((r - uRingR.x) / (uRingR.y - uRingR.x), .5));
+        // In the globe's shadow? (A ray from there towards the Sun meets the globe.)
+        vec3 o2 = S(x), d2 = S(uSun);
+        float a = dot(d2, d2), b = dot(o2, d2), c = dot(o2, o2) - 1.;
+        bool shadow = b < 0. && b * b - a * c > 0.;
+        float lit = dot(uSun, uPole) * dot(-d, uPole) > 0. ? 1. : .35;   // the side the Sun lights, or seen through
+        vec3 rc = ring.rgb * 1.6 * lit * (shadow ? .06 : 1.);
+        if (uMode == 2) rc = ring.rgb;
+        vec4 rp = vec4(rc * ring.a, ring.a);
+        outColor = dot(x, d) < globeDepth ? rp + globe * (1. - rp.a) : globe + rp * (1. - globe.a);
+      }
+    }
+  }
+}`;
+
+class GlobeRenderer {
+  constructor() {
+    this.canvas = document.createElement("canvas");
+    this.canvas.width = this.canvas.height = 1;
+    const gl = this.gl = this.canvas.getContext("webgl2", { alpha: true, premultipliedAlpha: true, antialias: false });
+    this.textures = new Map();
+    this.listeners = [];
+    if (!gl) return;
+    const sh = (type, src) => {
+      const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s);
+      if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s));
+      return s;
+    };
+    const prog = this.prog = gl.createProgram();
+    gl.attachShader(prog, sh(gl.VERTEX_SHADER, VERT)); gl.attachShader(prog, sh(gl.FRAGMENT_SHADER, FRAG));
+    gl.linkProgram(prog);
+    if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(prog));
+    this.u = {};
+    for (const n of ["uL", "uPole", "uK", "uBody", "uSun", "uMode", "uAmbient", "uDusty", "uMap", "uHasNight", "uNight", "uHasRing", "uRing", "uRingR"])
+      this.u[n] = gl.getUniformLocation(prog, n);
+    this.buf = gl.createBuffer();
+    this.aPos = gl.getAttribLocation(prog, "aPos"); this.aRay = gl.getAttribLocation(prog, "aRay");
+    this.canvas.addEventListener("webglcontextlost", e => { e.preventDefault(); this.lost = true; });
+  }
+
+  get ok() { return !!this.gl && !this.lost; }
+
+  /** Calls fn when a map arrives, so a view can draw again with it. */
+  onLoad(fn) { this.listeners.push(fn); }
+
+  /** The texture for a file, loading it the first time; null until it has loaded. */
+  texture(file) {
+    let t = this.textures.get(file);
+    if (!t) {
+      t = { tex: null };
+      this.textures.set(file, t);
+      const img = new Image();
+      img.onload = () => {
+        const gl = this.gl, tex = gl.createTexture();
+        gl.bindTexture(gl.TEXTURE_2D, tex);
+        gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, false);
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, img);
+        gl.generateMipmap(gl.TEXTURE_2D);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, file.includes("ring") ? gl.CLAMP_TO_EDGE : gl.REPEAT);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+        const aniso = gl.getExtension("EXT_texture_filter_anisotropic");
+        if (aniso) gl.texParameterf(gl.TEXTURE_2D, aniso.TEXTURE_MAX_ANISOTROPY_EXT, 4);
+        t.tex = tex;
+        for (const fn of this.listeners) fn();
+      };
+      img.src = Globes.base + file;
+    }
+    return t.tex;
+  }
+
+  /**
+   * Draws the body `name` (centre c, equatorial radius r, in the camera's world units) onto ctx as the
+   * camera sees it. cam: { pos, right, up, fwd, f, cx, cy } as the views' cameras (screen y down); ctx's
+   * transform is a plain scale from those pixels to the canvas's.
+   * opts: toWorld (a vector in the equator's frame to the camera's world), ms (the time, for how far it has
+   * turned), sun (towards the Sun from the body, world; null for the Sun), gmst (the Earth's turn, to match
+   * the view's coastlines), ambient (how much of the night side shows), mode ("lit", "shine" or "flat").
+   * Returns { x, y, r } (its centre and radius on screen) or null if it can't.
+   */
+  draw(ctx, cam, c, r, name, opts) {
+    const b = BODIES[name];
+    if (!b || !this.ok) return null;
+    const map = this.texture(b.map), night = b.night ? this.texture(b.night) : null, ring = b.ring ? this.texture("saturn-ring.png") : null;
+    if (!map || (b.night && !night) || (b.ring && !ring)) return null;
+
+    const toCam = sub(cam.pos, c), D = len(toCam);
+    if (D <= r * 1.0001) return null;
+    const Z = mul(toCam, 1 / D);
+    const X = unit(sub(cam.right, mul(Z, dot(cam.right, Z)))), Y = cross(Z, X);
+    const view = v => [dot(v, X), dot(v, Y), dot(v, Z)];
+
+    // On screen: the outline of a sphere round all of it (the rings too), as the camera projects it.
+    const q = projectPoint(cam, c);
+    if (!q) return null;
+    const extent = b.ring ? b.ring[1] * 1.02 : 1.02, R = r * extent;
+    const tr = ctx.getTransform().a || 1, W = ctx.canvas.width, H = ctx.canvas.height;
+    let x0, y0, x1, y1;
+    if (D <= R * 1.05) { x0 = 0; y0 = 0; x1 = W / tr; y1 = H / tr; }
+    else {
+      const sc = add(c, mul(Z, R * R / D)), rs = R * Math.sqrt(1 - R * R / (D * D));
+      x0 = y0 = Infinity; x1 = y1 = -Infinity;
+      for (let i = 0; i < 24; i++) {
+        const a = i / 24 * Math.PI * 2, p = projectPoint(cam, add(sc, add(mul(X, rs * Math.cos(a) * 1.05), mul(Y, rs * Math.sin(a) * 1.05))));
+        if (!p) { x0 = 0; y0 = 0; x1 = W / tr; y1 = H / tr; break; }
+        x0 = Math.min(x0, p[0]); x1 = Math.max(x1, p[0]); y0 = Math.min(y0, p[1]); y1 = Math.max(y1, p[1]);
+      }
+    }
+    const screenR = r * cam.f / Math.max(dot(sub(c, cam.pos), cam.fwd), 1e-9);
+    if (screenR < 1.5) return null;
+    // Whole device pixels, inside the canvas.
+    const X0 = Math.max(0, Math.floor(x0 * tr)), Y0 = Math.max(0, Math.floor(y0 * tr));
+    const X1 = Math.min(W, Math.ceil(x1 * tr)), Y1 = Math.min(H, Math.ceil(y1 * tr));
+    const bw = X1 - X0, bh = Y1 - Y0;
+    if (bw <= 0 || bh <= 0) return { x: q[0], y: q[1], r: screenR };
+
+    const gl = this.gl, cv = this.canvas;
+    if (cv.width < bw || cv.height < bh) { cv.width = Math.max(cv.width, bw); cv.height = Math.max(cv.height, bh); }
+    // The rays through the box's corners (in the view frame); they interpolate exactly across it.
+    const ray = (sx, sy) => view(add(cam.fwd, add(mul(cam.right, (sx / tr - cam.cx) / cam.f), mul(cam.up, (cam.cy - sy / tr) / cam.f))));
+    const corners = [[-1, -1, X0, Y1], [1, -1, X1, Y1], [-1, 1, X0, Y0], [1, 1, X1, Y0]];
+    const data = new Float32Array(corners.flatMap(([px, py, sx, sy]) => [px, py, ...ray(sx, sy)]));
+
+    gl.viewport(0, 0, bw, bh);
+    gl.disable(gl.SCISSOR_TEST);
+    gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT);
+    gl.useProgram(this.prog);
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.buf);
+    gl.bufferData(gl.ARRAY_BUFFER, data, gl.STREAM_DRAW);
+    gl.enableVertexAttribArray(this.aPos); gl.vertexAttribPointer(this.aPos, 2, gl.FLOAT, false, 20, 0);
+    gl.enableVertexAttribArray(this.aRay); gl.vertexAttribPointer(this.aRay, 3, gl.FLOAT, false, 20, 8);
+
+    const toWorld = opts.toWorld || (v => v), axes = bodyAxes(name, opts.ms ?? Date.now(), opts.gmst).map(a => view(toWorld(a)));
+    const u = this.u, flat = b.flat || 0;
+    gl.uniform1f(u.uL, D / r);
+    gl.uniform3fv(u.uPole, axes[2]);
+    gl.uniform1f(u.uK, 1 / (1 - flat) - 1);
+    // uBody takes view -> body: its rows are the body's axes. WebGL fills column by column, so transpose.
+    gl.uniformMatrix3fv(u.uBody, false, [axes[0][0], axes[1][0], axes[2][0], axes[0][1], axes[1][1], axes[2][1], axes[0][2], axes[1][2], axes[2][2]]);
+    const mode = opts.mode === "flat" ? 2 : b.glow || opts.mode === "shine" ? 1 : 0;
+    gl.uniform3fv(u.uSun, opts.sun ? unit(view(opts.sun)) : [0, 0, 1]);
+    gl.uniform1i(u.uMode, opts.sun || mode !== 0 ? mode : 2);
+    gl.uniform1f(u.uAmbient, opts.ambient ?? .06);
+    gl.uniform1i(u.uDusty, b.dusty ? 1 : 0);
+    gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, map); gl.uniform1i(u.uMap, 0);
+    gl.uniform1i(u.uHasNight, night && opts.lights !== false ? 1 : 0);
+    gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, night || map); gl.uniform1i(u.uNight, 1);
+    gl.uniform1i(u.uHasRing, ring ? 1 : 0);
+    gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D, ring || map); gl.uniform1i(u.uRing, 2);
+    gl.uniform2fv(u.uRingR, b.ring || [0, 0]);
+    gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+
+    ctx.save();
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.drawImage(cv, 0, cv.height - bh, bw, bh, X0, Y0, bw, bh);
+    ctx.restore();
+    return { x: q[0], y: q[1], r: screenR };
+  }
+}
+
+function projectPoint(cam, p) {
+  const d = sub(p, cam.pos), z = dot(d, cam.fwd);
+  return z <= 1e-12 * len(d) ? null : [cam.cx + cam.f * dot(d, cam.right) / z, cam.cy - cam.f * dot(d, cam.up) / z];
+}
+
+let renderer = null;
+const Globes = {
+  /** Where the maps are: the page's assets/textures/. */
+  base: "assets/textures/",
+  bodies: BODIES,
+  bodyAxes,
+  renderer() {
+    if (renderer === null) {
+      try { renderer = new GlobeRenderer(); } catch (e) { console.warn("Globes:", e); renderer = false; }
+    }
+    return renderer || null;
+  },
+  /** See GlobeRenderer.draw. */
+  draw(ctx, cam, c, r, name, opts = {}) {
+    const g = Globes.renderer();
+    return g ? g.draw(ctx, cam, c, r, name, opts) : null;
+  },
+  onLoad(fn) { const g = Globes.renderer(); if (g) g.onLoad(fn); },
+};
+window.Globes = Globes;
+})();

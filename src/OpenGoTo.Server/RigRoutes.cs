@@ -20,15 +20,25 @@ public static class RigRoutes
             : Results.Content(EmbeddedPage.Get("desk.html"), "text/html; charset=utf-8"));
         app.MapGet("/r/{rig}/assets/{file}", (string rig, string file, HttpResponse response) =>
         {
-            if (rigs.Find(rig) is null || !EmbeddedPage.Exists(file)) return Results.NotFound();
-            response.Headers.CacheControl = "no-cache"; // check with the server each time, so an update shows at once
-            string type = Path.GetExtension(file) switch
+            string? type = Path.GetExtension(file) switch
             {
                 ".js" => "text/javascript; charset=utf-8",
                 ".css" => "text/css; charset=utf-8",
-                _ => "text/plain; charset=utf-8",
+                _ => null,
             };
+            if (rigs.Find(rig) is null || type is null || !EmbeddedPage.Exists(file)) return Results.NotFound();
+            response.Headers.CacheControl = "no-cache"; // check with the server each time, so an update shows at once
             return Results.Content(EmbeddedPage.Get(file), type);
+        });
+        // The maps of the Sun, Moon and planets: a megabyte or so, so the browser keeps them and asks only
+        // whether they have changed (the entity tag answers that without sending them again).
+        app.MapGet("/r/{rig}/assets/textures/{file}", (string rig, string file, HttpResponse response) =>
+        {
+            string? type = Path.GetExtension(file) switch { ".jpg" => "image/jpeg", ".png" => "image/png", _ => null };
+            if (rigs.Find(rig) is null || type is null || !EmbeddedPage.Exists("textures." + file)) return Results.NotFound();
+            response.Headers.CacheControl = "no-cache";
+            var (bytes, etag) = EmbeddedPage.GetBytes("textures." + file);
+            return Results.Bytes(bytes, type, entityTag: new Microsoft.Net.Http.Headers.EntityTagHeaderValue(etag));
         });
         app.MapGet("/r/{rig}/phone", (string rig) => rigs.Find(rig) is null
             ? Results.NotFound("There is no such telescope here.")
