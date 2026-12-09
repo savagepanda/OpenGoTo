@@ -383,11 +383,16 @@ async function pickObject(id) {
 }
 
 // View options
-const defaults = { constellations: true, labels: true, deepSky: true, altAzGrid: true, eqGrid: false, weather: true, skyline: true, map: true, satellites: true, aircraft: true, cameraFrame: true, follow: false, cosmos: true, trueScale: false, horizonDome: true };
+const defaults = { constellations: true, labels: true, deepSky: true, altAzGrid: true, eqGrid: false, weather: true, skyline: true, map: true, satellites: true, aircraft: true, cameraFrame: true, follow: false, cosmos: true, trueScale: false, horizonDome: true, ease: 0 };
+// The visibility slider: 0 shows every deep-sky object, 3 only those rated Easy.
+const EASE_TEXT = ["every object", "Challenging or easier", "Good or easier", "Easy only"];
 const opts = Object.assign({}, defaults, JSON.parse(localStorage.getItem("cmSkyOptions") || "{}"));
 function applyOptions() {
   localStorage.setItem("cmSkyOptions", JSON.stringify(opts));
   document.querySelectorAll("#viewFly [data-opt]").forEach(cb => cb.checked = !!opts[cb.dataset.opt]);
+  $("optEase").value = opts.ease;
+  $("optEase").disabled = !opts.deepSky;
+  $("optEaseText").textContent = EASE_TEXT[opts.ease] ?? EASE_TEXT[0];
   $("map").hidden = !opts.map || cosmos.active;
   $("zoomOutBtn").disabled = !opts.cosmos;
   $("horizonBtn").setAttribute("aria-pressed", String(opts.horizonDome !== false));
@@ -396,6 +401,7 @@ function applyOptions() {
   if (S) { lastMoverOptions = null; renderMovers(); }
 }
 document.querySelectorAll("#viewFly [data-opt]").forEach(cb => cb.onchange = () => { opts[cb.dataset.opt] = cb.checked; applyOptions(); });
+$("optEase").oninput = () => { opts.ease = +$("optEase").value; applyOptions(); };
 $("horizonBtn").onclick = () => { opts.horizonDome = opts.horizonDome === false; applyOptions(); };
 $("resetZoom").onclick = () => cosmos.active ? cosmos.reset() : sky.resetCamera();
 $("zoomOutBtn").onclick = () => { closeFlyouts(); cosmos.enter(0); };
@@ -535,7 +541,7 @@ async function loadTonight(refresh) {
     const filters = {
       solarSystem: $("fSolar").checked, stars: $("fStars").checked, galaxies: $("fGalaxies").checked, clusters: $("fClusters").checked,
       nebulae: $("fNebulae").checked, messierOnly: $("fMessier").checked, minAltitude: +$("fMinAlt").value, magnitudeLimit: +$("fMag").value,
-      autoLimit: $("fAuto").checked,
+      autoLimit: $("fAuto").checked, visibility: $("fVis").value,
     };
     // Refresh rebuilds the list (with the filters shown, once they have been loaded from the server).
     const t = refresh ? await api("tonight", { filters: tonightLoaded ? filters : null }) : await api("tonight");
@@ -543,6 +549,7 @@ async function loadTonight(refresh) {
     setCheck($("fSolar"), f.solarSystem); setCheck($("fStars"), f.stars); setCheck($("fGalaxies"), f.galaxies);
     setCheck($("fClusters"), f.clusters); setCheck($("fNebulae"), f.nebulae); setCheck($("fMessier"), f.messierOnly);
     setVal($("fMinAlt"), f.minAltitude); setVal($("fMag"), f.magnitudeLimit); setCheck($("fAuto"), f.autoLimit);
+    setVal($("fVis"), f.visibility || "");
     $("fMag").disabled = f.autoLimit;
     tonightLoaded = true;
     setText("tonightSummary", t.summary);
@@ -550,7 +557,7 @@ async function loadTonight(refresh) {
   } catch (e) { fail(e); }
 }
 $("tonightRefresh").onclick = () => loadTonight(true);
-document.querySelectorAll("#fSolar, #fStars, #fGalaxies, #fClusters, #fNebulae, #fMessier, #fMinAlt, #fMag, #fAuto").forEach(el => el.onchange = () => loadTonight(true));
+document.querySelectorAll("#fSolar, #fStars, #fGalaxies, #fClusters, #fNebulae, #fMessier, #fMinAlt, #fMag, #fAuto, #fVis").forEach(el => el.onchange = () => loadTonight(true));
 
 // Alignment
 async function loadAlignment() {

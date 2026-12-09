@@ -111,6 +111,26 @@ public class DarkSkyTests
         Assert.Contains("star count", counted.Describe());
     }
 
+    [Fact]
+    public void SkyView_RatesTheDeepSkyObjectsThatAreUp()
+    {
+        var catalog = ObjectCatalog.LoadEmbedded();
+        var site = new ObserverLocation(40, -75);
+        var utc = new DateTime(2026, 11, 10, 3, 0, 0, DateTimeKind.Utc); // a moonless autumn night: M 31 high
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        var dark = TonightPlanner.RateDeepSky(catalog, site, utc, SkyConditions.Moonless(new SiteSky(SkyBrightness.SqmForBortle(2), SkySource.Manual)), 203)
+            .ToDictionary(r => r.Object.Id, r => r.Rating.Level);
+        Assert.True(watch.ElapsedMilliseconds < 3000, $"Rating took {watch.ElapsedMilliseconds} ms");
+        var city = TonightPlanner.RateDeepSky(catalog, site, utc, SkyConditions.Moonless(new SiteSky(SkyBrightness.SqmForBortle(8), SkySource.Manual)), 203)
+            .ToDictionary(r => r.Object.Id, r => r.Rating.Level);
+
+        Assert.Equal(Visibility.Easy, dark["M 31"]);
+        Assert.DoesNotContain(dark.Keys, id => id.StartsWith("HR ", StringComparison.Ordinal)); // no stars
+        Assert.False(dark.ContainsKey("M 6")); // the Scorpius cluster is well below the horizon
+        // A city sky leaves fewer of them easy.
+        Assert.True(city.Count(r => r.Value <= Visibility.Good) < dark.Count(r => r.Value <= Visibility.Good));
+    }
+
     private static Visibility Rate(ObjectKind kind, double mag, double size, int bortle, double apertureMm = 203) =>
         ObjectVisibility.Rate(kind, mag, size, new HorizontalCoordinates(60, 180),
             SkyConditions.Moonless(new SiteSky(SkyBrightness.SqmForBortle(bortle), SkySource.Manual)), apertureMm)!.Level;
@@ -220,6 +240,17 @@ public class DarkSkyTests
                 // Easiest first.
                 Assert.Equal(session.Tonight.Select(r => r.VisibilityRank).OrderBy(r => r), session.Tonight.Select(r => r.VisibilityRank));
                 int city = session.Tonight.Count;
+
+                // Nothing Challenging when only Good or easier is asked for; everything again without a limit.
+                Assert.Contains(session.Tonight, r => r.Visibility == "Challenging");
+                session.PlannerHardestVisibility = Visibility.Good;
+                session.RefreshTonightCommand.Execute(null);
+                Assert.NotEmpty(session.Tonight);
+                Assert.All(session.Tonight, r => Assert.Contains(r.Visibility, new[] { "Easy", "Good" }));
+                Assert.Contains("rated Good or easier", session.TonightSummary);
+                session.PlannerHardestVisibility = null;
+                session.RefreshTonightCommand.Execute(null);
+                Assert.Equal(city, session.Tonight.Count);
 
                 // A dark sky typed in as a Bortle class shows far more.
                 var watch = System.Diagnostics.Stopwatch.StartNew();

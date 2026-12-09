@@ -2,6 +2,7 @@ using System.Collections.ObjectModel;
 using System.Globalization;
 using OpenGoTo.Core.Astronomy;
 using OpenGoTo.Core.Catalog;
+using OpenGoTo.Core.DarkSky;
 using OpenGoTo.Core.Mount;
 using OpenGoTo.Core.Simulation;
 using OpenGoTo.Core.Weather;
@@ -63,6 +64,7 @@ public partial class TelescopeSession : ObservableObject
         _plannerMagnitudeLimit = settings.PlannerMagnitudeLimit;
         _plannerMessierOnly = settings.PlannerMessierOnly;
         _plannerAutoLimit = settings.PlannerAutoLimit;
+        _plannerHardestVisibility = settings.PlannerHardestVisibility;
         _weatherEnabled = settings.WeatherEnabled;
         _mapTilesEnabled = settings.MapTilesEnabled;
         _mapSize = settings.MapSize;
@@ -891,6 +893,8 @@ public partial class TelescopeSession : ObservableObject
     [ObservableProperty] private double _plannerMinAltitude;
     [ObservableProperty] private double _plannerMagnitudeLimit;
     [ObservableProperty] private bool _plannerMessierOnly;
+    /// <summary>Tonight leaves out anything rated harder than this (Good: nothing Challenging); null for no limit.</summary>
+    [ObservableProperty] private Visibility? _plannerHardestVisibility;
     [ObservableProperty] private bool _showSolarSystem = true;
     [ObservableProperty] private bool _showStars;
     [ObservableProperty] private bool _showGalaxies = true;
@@ -918,20 +922,29 @@ public partial class TelescopeSession : ObservableObject
             Horizon = Horizon,
             ApertureMm = ApertureMm,
             AutoLimit = PlannerAutoLimit,
+            HardestVisibility = PlannerHardestVisibility,
             Sky = SkyNow(DateTime.UtcNow),
         };
         var now = DateTime.UtcNow;
         var list = TonightPlanner.GetVisible(Catalog, Site, now, options);
         ReplaceRows(Tonight, list.Select(v => new ObjectRow(v)));
         string where = $"above {PlannerMinAltitude:0}°{(HasHorizon ? ", clear of your skyline," : "")}";
+        string rated = PlannerHardestVisibility switch
+        {
+            Visibility.Easy => ", rated Easy",
+            Visibility.Good => ", rated Good or easier",
+            Visibility.Challenging => ", rated Challenging or easier",
+            _ => "",
+        };
         TonightSummary = (PlannerAutoLimit
-                             ? $"{list.Count} objects {where} that your {ApertureMm:0} mm telescope should show at {now.ToLocalTime():HH:mm}, easiest first. "
-                             : $"{list.Count} objects {where} and brighter than magnitude {PlannerMagnitudeLimit:0.#} at {now.ToLocalTime():HH:mm}. ")
+                             ? $"{list.Count} objects {where} that your {ApertureMm:0} mm telescope should show{rated} at {now.ToLocalTime():HH:mm}, easiest first. "
+                             : $"{list.Count} objects {where} and brighter than magnitude {PlannerMagnitudeLimit:0.#}{rated} at {now.ToLocalTime():HH:mm}. ")
                          + SkyNowText(options.Sky!);
 
         _settings.PlannerMinAltitudeDeg = PlannerMinAltitude;
         _settings.PlannerMagnitudeLimit = PlannerMagnitudeLimit;
         _settings.PlannerMessierOnly = PlannerMessierOnly;
+        _settings.PlannerHardestVisibility = PlannerHardestVisibility;
         _settings.Save();
     }
 

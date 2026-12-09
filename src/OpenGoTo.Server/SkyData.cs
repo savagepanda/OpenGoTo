@@ -1,6 +1,7 @@
 using System.Globalization;
 using OpenGoTo.Core.Astronomy;
 using OpenGoTo.Core.Catalog;
+using OpenGoTo.Core.DarkSky;
 using OpenGoTo.Core.Map;
 using OpenGoTo.Core.Session;
 using OpenGoTo.Core.Weather;
@@ -27,6 +28,15 @@ public static class SkyData
             var when = DateTime.TryParse(utc, CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal, out var t)
                 ? t : DateTime.UtcNow;
             return rig.Context.InvokeAsync(() => Bodies(rig.Session.Site, when));
+        });
+        desk.MapGet("/sky/visibility", async (HttpContext c, string? utc) =>
+        {
+            var rig = DeskApi.Of(c);
+            var when = DateTime.TryParse(utc, CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal, out var t)
+                ? t : DateTime.UtcNow;
+            var s = rig.Session;
+            var (site, sky, apertureMm) = await rig.Context.InvokeAsync(() => (s.Site, s.SkyNow(when), s.ApertureMm));
+            return Results.Ok(await Task.Run(() => Ratings(s.Catalog, site, when, sky, apertureMm)));
         });
         desk.MapGet("/sky/coastlines", (HttpContext c) =>
         {
@@ -84,6 +94,17 @@ public static class SkyData
             }).ToList();
             return _catalog = new { epochUtc = now, objects = rows, constellations = new { lines, labels } };
         }
+    }
+
+    /// <summary>
+    /// The deep-sky objects up at <paramref name="utc"/> (or just below the horizon) by how well they will show:
+    /// the ids rated Easy, Good and Challenging. Anything else is out of reach under this sky, or not rated.
+    /// </summary>
+    private static object Ratings(ObjectCatalog catalog, ObserverLocation site, DateTime utc, SkyConditions sky, double apertureMm)
+    {
+        var rated = TonightPlanner.RateDeepSky(catalog, site, utc, sky, apertureMm).ToList();
+        List<string> Ids(Visibility level) => rated.Where(r => r.Rating.Level == level).Select(r => r.Object.Id).ToList();
+        return new { utc, easy = Ids(Visibility.Easy), good = Ids(Visibility.Good), challenging = Ids(Visibility.Challenging) };
     }
 
     private static object Bodies(ObserverLocation site, DateTime utc) => new

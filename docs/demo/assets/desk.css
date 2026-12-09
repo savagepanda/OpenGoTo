@@ -36,6 +36,8 @@ a { color: #7fb0ff; }
 .grow { flex: 1; min-width: 0; }
 .check { display: flex; gap: 7px; align-items: center; margin: 4px 0; cursor: pointer; }
 .check.disabled { opacity: .45; cursor: default; }
+.ease { display: flex; flex-direction: column; gap: 2px; margin: 2px 0 6px 24px; }
+.ease input { width: 100%; }
 .caret { font-size: 10px; color: var(--dim); }
 h3 { margin: 14px 0 6px; font-size: 11.5px; letter-spacing: .9px; text-transform: uppercase; color: var(--dim); font-weight: 600; }
 .card h3:first-child { margin-top: 0; }

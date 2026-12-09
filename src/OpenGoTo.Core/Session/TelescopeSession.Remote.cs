@@ -59,11 +59,19 @@ public partial class TelescopeSession
             PlannerMinAltitude = filters.MinAltitude;
             PlannerMagnitudeLimit = filters.MagnitudeLimit;
             if (filters.AutoLimit is { } auto) PlannerAutoLimit = auto;
+            if (filters.Visibility is { } hardest)
+                PlannerHardestVisibility = hardest.ToLowerInvariant() switch
+                {
+                    "easy" => DarkSky.Visibility.Easy,
+                    "good" => DarkSky.Visibility.Good,
+                    "challenging" => DarkSky.Visibility.Challenging,
+                    _ => null,
+                };
         }
         if (refresh) RefreshTonight();
         return new PhoneTonight(
             new PhoneTonightFilters(ShowSolarSystem, ShowStars, ShowGalaxies, ShowClusters, ShowNebulae, PlannerMessierOnly,
-                PlannerMinAltitude, PlannerMagnitudeLimit, PlannerAutoLimit),
+                PlannerMinAltitude, PlannerMagnitudeLimit, PlannerAutoLimit, PlannerHardestVisibility?.ToString() ?? ""),
             TonightSummary,
             Tonight.Select(ToPhoneRow).ToList());
     }

@@ -354,15 +354,25 @@
     const first = await load("tonight.json");
     tonightFilters = filters || tonightFilters || first.filters;
     const f = tonightFilters;
-    if (JSON.stringify(f) === JSON.stringify(first.filters)) return first;
+    if (JSON.stringify(f) === JSON.stringify({ ...first.filters, visibility: first.filters.visibility ?? "" })) return first;
     const sources = f.messierOnly ? [await load("tonight-messier.json")]
       : await Promise.all(GROUPS.filter(g => f[g]).map(g => load(`tonight-${f.autoLimit ? "auto" : "mag"}-${g}.json`)));
     let rows = sources.flatMap(s => s.rows.map((r, i) => ({ r, i }))).filter(({ r }) => f[groupOf(r.id)] && r.alt >= f.minAltitude &&
-      (f.autoLimit ? r.visibility in EASE : r.mag == null || r.mag <= f.magnitudeLimit));
+      (f.autoLimit ? r.visibility in EASE : r.mag == null || r.mag <= f.magnitudeLimit) &&
+      (!f.visibility || r.visibility in EASE && EASE[r.visibility] <= EASE[f.visibility]));
     rows.sort(f.autoLimit ? (a, b) => EASE[a.r.visibility] - EASE[b.r.visibility] || a.i - b.i : (a, b) => b.r.alt - a.r.alt);
     rows = rows.slice(0, 400).map(x => x.r);
-    const scope = f.autoLimit ? ` that your ${Math.round(S.settings.apertureMm)} mm telescope should show` : ` and brighter than magnitude ${f.magnitudeLimit}`;
+    const rated = { Easy: ", rated Easy", Good: ", rated Good or easier", Challenging: ", rated Challenging or easier" }[f.visibility] || "";
+    const scope = (f.autoLimit ? ` that your ${Math.round(S.settings.apertureMm)} mm telescope should show` : ` and brighter than magnitude ${f.magnitudeLimit}`) + rated;
     return { filters: f, rows, summary: `${rows.length} objects above ${f.minAltitude}°${scope} at ${siteClock(now())}${f.autoLimit ? ", easiest first" : ""}.` };
+  }
+
+  // The sky view's visibility slider: the ratings recorded with the Tonight lists of each kind of object.
+  async function skyVisibility(utc) {
+    const lists = await Promise.all(GROUPS.filter(g => g !== "solarSystem" && g !== "stars").map(g => load(`tonight-auto-${g}.json`)));
+    const out = { utc, easy: [], good: [], challenging: [] };
+    for (const r of lists.flatMap(l => l.rows)) out[r.visibility?.toLowerCase()]?.push(r.id);
+    return out;
   }
 
   // --- satellites ----------------------------------------------------------------------------------
@@ -398,6 +408,7 @@
       case "desk/sky/system": return systemAt(RealDate.parse(q.get("utc")) || now());
       case "desk/sky/orbits": return { ...(await load("orbits.json")), now: now() };
       case "desk/sky/coastlines": return load("coastlines.json");
+      case "desk/sky/visibility": return skyVisibility(q.get("utc"));
       case "desk/sky/others": return { sharing: false, others: 0, telescopes: [] };
       case "desk/horizon": return { altitudes: null };
       case "desk/satellites": {

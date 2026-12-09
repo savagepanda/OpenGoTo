@@ -546,12 +546,29 @@ class SkyView {
     finally { this.bodiesPending = false; }
   }
 
+  /** How well each deep-sky object up at the time shown will show under the sky there: id -> 0 Easy, 1 Good, 2 Challenging. */
+  async fetchEase() {
+    if (this.easePending) return;
+    this.easePending = true;
+    const ms = this.chartMs;
+    try {
+      const r = await this.api("desk/sky/visibility?utc=" + encodeURIComponent(new Date(ms).toISOString()));
+      const ease = new Map();
+      [r.easy, r.good, r.challenging].forEach((ids, level) => { for (const id of ids) ease.set(id, level); });
+      this.ease = ease;
+      this.easeMs = ms;
+      this.easeAt = Date.now();
+      this.invalidate();
+    } catch (e) { this.easeAt = Date.now(); /* try again in a while */ }
+    finally { this.easePending = false; }
+  }
+
   // --- inputs from the page ---------------------------------------------------------------------------------
 
   setState({ site, telescope, selected }) {
     const siteChanged = !this.site || site.latitudeDeg !== this.site.latitudeDeg || site.longitudeDeg !== this.site.longitudeDeg;
     this.site = site;
-    if (siteChanged) { this.bodiesMs = 0; }
+    if (siteChanged) { this.bodiesMs = 0; this.easeMs = 0; }
     // After the buttons are let go, readings taken before then are behind where the view stopped: skip them.
     if (telescope && this.stoppedAt != null && telescope.at != null && telescope.at < this.stoppedAt) telescope = this.telescope;
     else this.stoppedAt = null;
@@ -575,7 +592,11 @@ class SkyView {
     const ahead = Math.min(Math.max((now - tel.at) / 1000, 0), 0.75);
     return { alt: Math.max(-90, Math.min(90, tel.alt + tel.altRate * ahead)), az: norm360(tel.az + tel.azRate * ahead) };
   }
-  setOptions(o) { this.opts = { ...o }; this.invalidate(); }
+  setOptions(o) {
+    this.opts = { ...o };
+    if (o.ease > 0 && !this.ease) this.fetchEase();
+    this.invalidate();
+  }
   /** What the camera sees ({ widthDeg, heightDeg }), drawn around where the telescope points; null for none. */
   /** The eyepiece in use, as { label, fieldDeg, magnification }, or null: its field is drawn round where the telescope points. */
   setEyepiece(e) {
@@ -714,6 +735,8 @@ class SkyView {
       if (Math.abs(norm180(this.viewAz - this.shownAz)) > 1e-4 || Math.abs(this.viewAlt - alt) > 1e-4) { this.viewAz = this.shownAz; this.viewAlt = alt; this.invalidate(); }
     }
     if (Math.abs(this.chartMs - this.bodiesMs) > 60000) this.fetchBodies();
+    // The ratings change with the Moon, twilight and how high each object is: again every 5 minutes of the time shown.
+    if (this.opts.ease > 0 && (Math.abs(this.chartMs - (this.easeMs || 0)) > 300000 || Date.now() - (this.easeAt || 0) > 300000)) this.fetchEase();
     if (this.movers.length && this.showsNow && (this.opts.satellites || this.opts.aircraft) && t - this.lastMoverFrame > 100) { this.lastMoverFrame = t; this.invalidate(); }
     const wx = this.opts.weather ? weatherAt(this.weather, this.chartMs) : null;
     const animated = wx && (wx.precipitating);
@@ -802,10 +825,13 @@ class SkyView {
     const ext = wx ? extinction(wx) : 0;
     const starLimit = 4.8 + 2.2 * zoom - ext, starLabelLimit = 2.6 + 1.8 * zoom, dsoLimit = 7.0 + 2.6 * zoom - ext * 1.3, dsoLabelLimit = 4 + 2.6 * zoom;
     const unknownMagDso = this.fov < 8, margin = 20;
+    const easeMax = this.opts.ease > 0 && this.ease ? 3 - this.opts.ease : null; // 0 Easy, 1 Good, 2 Challenging
     for (const o of this.objects) {
       const messier = !!o.messier;
       if (o.isStar) { if (o.mag == null || o.mag > starLimit) continue; }
       else if (!this.opts.deepSky || !(messier || (o.mag != null ? o.mag <= dsoLimit : unknownMagDso))) continue;
+      // Harder to see than the visibility slider allows (shown as usual until the ratings arrive).
+      else if (easeMax != null && !(this.ease.get(o.id) <= easeMax)) continue;
       const hz = apply(m, o.v);
       if (hz[2] < -.01) continue;
       const p = cam.project(S(hz));

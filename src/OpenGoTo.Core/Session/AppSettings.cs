@@ -166,6 +166,9 @@ public sealed class AppSettings
     public double PlannerMagnitudeLimit { get; set; } = 10;
     public bool PlannerMessierOnly { get; set; }
 
+    /// <summary>Tonight leaves out anything rated harder than this; null lists every rating.</summary>
+    public DarkSky.Visibility? PlannerHardestVisibility { get; set; }
+
     /// <summary>Download the weather forecast for the observing location from Open-Meteo.</summary>
     public bool WeatherEnabled { get; set; } = true;
 

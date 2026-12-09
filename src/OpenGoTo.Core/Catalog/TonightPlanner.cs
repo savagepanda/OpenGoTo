@@ -43,6 +43,12 @@ public sealed record PlannerOptions
     /// are left out, and the easiest come first. Needs <see cref="Sky"/>.
     /// </summary>
     public bool AutoLimit { get; init; }
+
+    /// <summary>
+    /// Leave out anything rated harder than this (Good: nothing Challenging or Unlikely), and anything not rated.
+    /// Null: no limit. Needs <see cref="Sky"/>.
+    /// </summary>
+    public Visibility? HardestVisibility { get; init; }
 }
 
 public sealed record VisibleObject(
@@ -117,6 +123,7 @@ public static class TonightPlanner
             if (v.Horizontal.AltDeg < options.MinAltitudeDeg || v.BehindSkyline) continue;
             if (v.Magnitude is { } m && m > magLimit) continue;
             if (auto && v.Rating?.Level == Visibility.Unlikely) continue;
+            if (options.HardestVisibility is { } hardest && options.Sky is not null && !(v.Rating?.Level <= hardest)) continue;
             results.Add(v);
         }
 
@@ -125,6 +132,22 @@ public static class TonightPlanner
             ? results.OrderBy(v => v.Rating?.Level ?? Visibility.Challenging).ThenByDescending(v => v.Horizontal.AltDeg)
             : results.OrderByDescending(v => v.Horizontal.AltDeg);
         return ordered.Take(options.MaxResults).ToList();
+    }
+
+    /// <summary>
+    /// How well each deep-sky object (everything fixed but stars) above the horizon, or just below it, will show
+    /// where it is at <paramref name="utc"/>; objects that cannot be rated (no magnitude) are left out.
+    /// </summary>
+    public static IEnumerable<(FixedObject Object, VisibilityRating Rating)> RateDeepSky(ObjectCatalog catalog, ObserverLocation site,
+        DateTime utc, SkyConditions sky, double apertureMm)
+    {
+        foreach (var o in catalog.Objects.OfType<FixedObject>())
+        {
+            if (o.Kind is ObjectKind.Star or ObjectKind.DoubleStar) continue;
+            var hz = Transforms.ToHorizontal(o.GetPositionOfDate(utc, site), site, utc);
+            if (hz.AltDeg < -3) continue;
+            if (ObjectVisibility.Rate(o.Kind, o.Magnitude, o.GetSizeArcmin(utc), hz, sky, apertureMm) is { } r) yield return (o, r);
+        }
     }
 
     /// <summary>

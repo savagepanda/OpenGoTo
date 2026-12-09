@@ -52,7 +52,9 @@ public sealed record PhoneTonightFilters(
     double MinAltitude,
     double MagnitudeLimit,
     // List what the sky and telescope show instead of using MagnitudeLimit; left as it is when not given.
-    bool? AutoLimit = null);
+    bool? AutoLimit = null,
+    // Leave out anything rated harder than this: "Easy", "Good" or "Challenging"; "" for no limit. Left as it is when not given.
+    string? Visibility = null);
 
 public sealed record PhoneTonight(PhoneTonightFilters Filters, string Summary, IReadOnlyList<PhoneObjectRow> Rows);
 

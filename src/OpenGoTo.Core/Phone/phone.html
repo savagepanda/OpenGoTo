@@ -1697,6 +1697,7 @@ function lineUpOnTelescope() {
 
 // --- Tonight ------------------------------------------------------------------------------------
 const TONIGHT_CHIPS = [["autoLimit", "What my sky shows"], ["solarSystem", "Planets & Moon"], ["stars", "Stars"], ["galaxies", "Galaxies"], ["clusters", "Clusters"], ["nebulae", "Nebulae"], ["messierOnly", "Messier only"]];
+const TONIGHT_VIS = [["", "Any"], ["Challenging", "Challenging or easier"], ["Good", "Good or easier"], ["Easy", "Easy only"]];
 PAGES.tonight = {
   data: null, loadedAt: 0, sats: null, allSats: false,
   show() { if (!this.data || Date.now() - this.loadedAt > 120000) this.load(); },
@@ -1730,6 +1731,8 @@ PAGES.tonight = {
         <label class="field"><span>Lowest altitude (°)</span><input type="number" id="tnAlt" value="${f.minAltitude}" inputmode="decimal"></label>
         <label class="field"><span>Faintest magnitude</span><input type="number" id="tnMag" value="${f.magnitudeLimit}" inputmode="decimal" step="0.5"${f.autoLimit ? " disabled" : ""}></label>
       </div>
+      <label class="field"><span>Visibility</span><select id="tnVis">${TONIGHT_VIS.map(([v, label]) =>
+        `<option value="${v}"${(f.visibility || "") === v ? " selected" : ""}>${esc(label)}</option>`).join("")}</select></label>
       <p class="small">${esc(d.summary)}</p>
       <div class="row"><button id="tnRefresh">Refresh</button></div>
       <div id="tnSats">${satellitesHtml(this.sats, this.allSats)}</div>
@@ -1740,10 +1743,11 @@ PAGES.tonight = {
       const alt = parseFloat($("tnAlt").value), mag = parseFloat($("tnMag").value);
       if (Number.isFinite(alt)) g.minAltitude = alt;
       if (Number.isFinite(mag)) g.magnitudeLimit = mag;
+      g.visibility = $("tnVis").value;
       return g;
     };
     for (const c of document.querySelectorAll("#v-tonight .chip")) c.onclick = () => { c.classList.toggle("on"); this.load(current()); };
-    $("tnAlt").onchange = $("tnMag").onchange = () => this.load(current());
+    $("tnAlt").onchange = $("tnMag").onchange = $("tnVis").onchange = () => this.load(current());
     $("tnRefresh").onclick = () => this.load(current());
     bindRows($("tnList"));
     this.renderSats();
