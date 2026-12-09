@@ -69,6 +69,18 @@ function galaxyGlow(ctx) {
   return g;
 }
 
+/**
+ * A deep-sky object's axes on the sky, from the catalogue: its direction n (equator of date), the major axis
+ * along the position angle (from north through east) and the minor square to it, and their ratio q (1 if unknown).
+ */
+function skyAxes(o) {
+  const n = o.v, east = unit(cross([0, 0, 1], n)), north = cross(n, east), pa = (o.posAngle || 0) * D2R;
+  return {
+    n, major: add(mul(north, Math.cos(pa)), mul(east, Math.sin(pa))), across: add(mul(north, -Math.sin(pa)), mul(east, Math.cos(pa))),
+    q: o.minorArcmin > 0 ? clamp(o.minorArcmin / o.sizeArcmin, 0, 1) : 1,
+  };
+}
+
 /** "4.2", "43", "1,300". */
 function fmt(x) { return x < 10 ? x.toFixed(1) : Math.round(x).toLocaleString("en-US"); }
 /** "1.3 light-seconds" for a distance in km. */
@@ -81,9 +93,9 @@ function distanceText(km) { return km < 3e7 ? `${fmt(km)} km` : `${fmt(km / AU_K
 
 // --- camera -----------------------------------------------------------------------------------------------
 
-/** Circles round a target point; z is up in every level's frame. */
+/** Circles round a target point; z is up in every level's frame, but for `roll` (radians, clockwise on screen). */
 class OrbitCamera {
-  constructor() { this.target = [0, 0, 0]; this.dist = 5; this.yaw = 0; this.pitch = 20; this.fov = 50; }
+  constructor() { this.target = [0, 0, 0]; this.dist = 5; this.yaw = 0; this.pitch = 20; this.fov = 50; this.roll = 0; }
   update(w, h) {
     const cp = cosD(this.pitch);
     this.dir = [cp * cosD(this.yaw), cp * sinD(this.yaw), sinD(this.pitch)];
@@ -91,6 +103,10 @@ class OrbitCamera {
     this.fwd = mul(this.dir, -1);
     this.right = unit(cross(this.fwd, [0, 0, 1]));
     this.up = cross(this.right, this.fwd);
+    if (this.roll) {
+      const c = Math.cos(this.roll), s = Math.sin(this.roll), right = this.right;
+      this.right = add(mul(right, c), mul(this.up, s)); this.up = sub(mul(this.up, c), mul(right, s));
+    }
     this.f = h / 2 / Math.tan(this.fov / 2 * D2R);
     this.cx = w / 2; this.cy = h / 2;
     this.near = this.dist * 1e-5;
@@ -122,6 +138,8 @@ const LEVELS = [
   { id: "galaxy", name: "Milky Way", min: .3, max: 700, start: 40 },     // thousand light-years
   { id: "galaxies", name: "Galaxies", min: .15, max: 1200, start: 6 },   // million light-years
 ];
+/** Each level's frame, from the equator of date (null: the equator itself). */
+const FRAME_M = { earth: null, system: EQ_TO_ECL, stars: null, galaxy: EQ_TO_GAL, galaxies: EQ_TO_SG };
 /** Where a deep level's objects are: its frame (from the equator), where the beam starts, and its unit in light-years. */
 const DEEP = {
   stars: { m: null, origin: [0, 0, 0], unit: 1 },
@@ -192,7 +210,7 @@ class CosmosView {
   /** Opens a level (0 Earth, 1 solar system); `fromBelow` starts zoomed in, as if arriving from the level before. */
   enter(level, fromBelow = true, dist = 0) {
     if (!this.sky.site) return;
-    const first = !this.active;
+    const first = !this.active, kept = !first && level !== this.level ? this.viewInSky() : null;
     if (!first) this.snapshot();
     this.level = level;
     const L = LEVELS[level];
@@ -200,6 +218,7 @@ class CosmosView {
     this.cam.dist = fromBelow ? L.start : L.max * .7;
     this.startView();
     if (dist) this.cam.dist = clamp(dist, L.min * 2, L.max * .9); // arriving from the level above at the same scale
+    if (kept) this.keepView(kept);
     if (first) {
       this.canvas.hidden = false; this.crumbs.hidden = false;
       this.sky.covered = true;
@@ -217,6 +236,23 @@ class CosmosView {
     this.sky.invalidate();
     this.onActive && this.onActive(false);
   }
+  /** Which way the camera looks, and which way is up on the screen, on the sky (equator of date). */
+  viewInSky() {
+    const m = FRAME_M[LEVELS[this.level].id], toSky = v => m ? rows(transpose(m), v) : v;
+    return { dir: toSky(this.cam.dir), up: toSky(this.cam.up) };
+  }
+  /**
+   * Turns the camera of a level just entered to look the same way on the sky as in the level before, so that
+   * going from level to level keeps your bearings; the screen keeps its tilt too and eases back to the
+   * level's own up (`frame`).
+   */
+  keepView({ dir, up }) {
+    const m = FRAME_M[LEVELS[this.level].id], from = v => m ? rows(m, v) : v, cam = this.cam;
+    cam.roll = 0; cam.lookFrom(from(dir)); cam.update(this.w, this.h);
+    const u = from(up);
+    cam.roll = Math.atan2(-dot(u, cam.right), dot(u, cam.up));
+  }
+
   /** Back to the level's own starting view. */
   reset() { if (this.active) this.enter(this.level, true); }
 
@@ -353,6 +389,11 @@ class CosmosView {
     if ((id === "earth" || id === "system") && (!this.system || Math.abs(ms - this.systemMs) > (id === "earth" ? 6e5 : 6 * 3.6e6))) this.fetchSystem(ms);
     if (id === "earth" && this.opts.satellites !== false && Date.now() - this.orbitsAt > 10 * 60e3) this.fetchOrbits();
     if (id === "earth" && !this.coast) this.fetchCoast();
+    if (this.cam.roll) { // easing back to the level's own up after arriving from another level
+      const roll = this.cam.roll * Math.exp(-Math.max(0, t - (this.rollT ?? t)) / 350);
+      this.cam.roll = Math.abs(roll) < 2e-3 ? 0 : roll; this.dirty = true;
+    }
+    this.rollT = t;
     // The Earth turns, the Moon and satellites move, the beam eases: draw a few times a second, more while dragging.
     if (this.fade || this.dirty || t - this.lastDraw > 250 || Math.abs(ms - this.lastDrawnMs) > 6e4) {
       this.dirty = false; this.lastDraw = t; this.lastDrawnMs = ms;
@@ -369,6 +410,10 @@ class CosmosView {
     this.hzM = this.sky.site ? M.eqToHz(this.sky.site.latitudeDeg, this.sky.site.longitudeDeg, ms) : null;
     const level = LEVELS[this.level].id, frameM = level === "earth" ? null : EQ_TO_ECL;
     if (level === "earth" || level === "system") this.drawStars(frameM);
+    // The galaxies beyond the level, on the sky behind it (the Galaxies level has them all in place).
+    if (level === "galaxy") this.drawSkyGalaxies(EQ_TO_GAL, o => o.distLy >= 1e6);
+    else if (level === "earth") this.drawSkyGalaxies(null, undefined, v => hides(cam, [0, 0, 0], 1, add(cam.pos, mul(v, 1e6))));
+    else if (level !== "galaxies") this.drawSkyGalaxies(level === "stars" ? null : frameM);
     const info = level === "earth" ? this.drawEarthLevel(ms) : level === "system" ? this.drawSystemLevel(ms)
       : level === "stars" ? this.drawStarsLevel() : level === "galaxy" ? this.drawGalaxyLevel() : this.drawGalaxiesLevel();
     if (level === "earth") this.drawHorizon(null, this.sitePos(ms), info, .1, p => hides(cam, [0, 0, 0], 1, p));
@@ -747,9 +792,7 @@ class CosmosView {
     const key = `${id} ${o.id}`, known = (this.discs ||= new Map()).get(key);
     if (known) return known;
     const f = DEEP[id], n = o.v, radius = o.distLy * Math.tan(o.sizeArcmin / 120 * D2R) / f.unit;
-    const east = unit(cross([0, 0, 1], n)), north = cross(n, east), pa = (o.posAngle || 0) * D2R;
-    const major = add(mul(north, Math.cos(pa)), mul(east, Math.sin(pa))), across = add(mul(north, -Math.sin(pa)), mul(east, Math.cos(pa)));
-    const q = o.minorArcmin > 0 ? clamp(o.minorArcmin / o.sizeArcmin, 0, 1) : 1, q0 = GALAXY_THICKNESS;
+    const { major, across, q } = skyAxes(o), q0 = GALAXY_THICKNESS;
     const cosI = Math.sqrt(Math.max(0, (q * q - q0 * q0) / (1 - q0 * q0))), sinI = Math.sqrt(1 - cosI * cosI);
     const m = v => f.m ? rows(f.m, v) : v;
     const disc = { c: this.place(id, o), u: mul(m(major), radius), w: mul(m(add(mul(across, cosI), mul(n, sinI))), radius) };
@@ -762,20 +805,66 @@ class CosmosView {
    * span, thickened to the disc's own thickness seen edge on), bright in the middle and seen out to the edge.
    */
   drawGalaxyDisc(id, o, q) {
-    const ctx = this.ctx, cam = this.cam, d = this.galaxyDisc(id, o);
-    const ends = [add(d.c, d.u), sub(d.c, d.u), add(d.c, d.w), sub(d.c, d.w)].map(p => cam.project(p));
+    const cam = this.cam, d = this.galaxyDisc(id, o);
+    this.drawGlow(q, [add(d.c, d.u), sub(d.c, d.u), add(d.c, d.w), sub(d.c, d.w)].map(p => cam.project(p)), true);
+  }
+
+  /**
+   * A galaxy's light (galaxyGlow) over the ellipse round screen point q whose axes end at the projected points
+   * `ends` [+u, −u, +w, −w]; `thick`: no thinner than a disc GALAXY_THICKNESS thick seen edge on.
+   */
+  drawGlow(q, ends, thick) {
+    const ctx = this.ctx;
     if (!ends.every(Boolean)) return;
     const a = (ends[0][0] - ends[1][0]) / 2, c = (ends[0][1] - ends[1][1]) / 2, b = (ends[2][0] - ends[3][0]) / 2, e = (ends[2][1] - ends[3][1]) / 2;
     // The ellipse [a b; c e] makes of the unit circle: its semi-axes and the angle of the longer.
     const p = a * a + b * b, s = c * c + e * e, t = a * c + b * e, h = Math.hypot((p - s) / 2, t);
     const long = Math.sqrt((p + s) / 2 + h), short = Math.sqrt(Math.max(0, (p + s) / 2 - h));
-    const q0 = GALAXY_THICKNESS, thick = Math.sqrt(short * short + q0 * q0 * (long * long - short * short));
+    const q0 = GALAXY_THICKNESS, minor = thick ? Math.sqrt(short * short + q0 * q0 * (long * long - short * short)) : short;
     if (long > 4 * Math.hypot(this.w, this.h)) return; // the camera is inside it
     ctx.save(); ctx.globalCompositeOperation = "lighter";
-    ctx.translate(q[0], q[1]); ctx.rotate(Math.atan2(2 * t, p - s) / 2); ctx.scale(long, Math.max(thick, .5));
+    ctx.translate(q[0], q[1]); ctx.rotate(Math.atan2(2 * t, p - s) / 2); ctx.scale(long, Math.max(minor, .5));
     ctx.fillStyle = this.glow ||= galaxyGlow(ctx);
     ctx.beginPath(); ctx.arc(0, 0, 1, 0, Math.PI * 2); ctx.fill();
     ctx.restore();
+  }
+
+  /**
+   * The galaxies beyond the level, on the sky at infinity turned into its frame (null: equator of date), as
+   * the real sky shows them from here: at their apparent size and shape, a dot when smaller than a few pixels,
+   * dimmed below the horizon, labelled once they show as more than a dot, and pickable. `keep` picks which;
+   * `hidden` says whether something in front (the Earth) hides a direction.
+   */
+  drawSkyGalaxies(frameM, keep = () => true, hidden = () => false) {
+    const ctx = this.ctx, cam = this.cam, sel = this.sky.selected, b = this.beam(), t = b && this.target(b);
+    const turn = v => frameM ? rows(frameM, v) : v;
+    for (const o of this.withDistance()) {
+      if (o.kind !== "Galaxy" || !keep(o)) continue;
+      const n = turn(o.v), q = cam.projectDir(n);
+      if (!q || hidden(n) || q[0] < -40 || q[1] < -40 || q[0] > this.w + 40 || q[1] > this.h + 40) continue;
+      const isSel = sel && sel.id === o.id, mine = t && t.id === o.id, up = this.isUp(o.v);
+      if (!up) { ctx.save(); ctx.globalAlpha *= .28; }
+      let px = 0;
+      if (o.sizeArcmin > 0) {
+        const { major, across, q: ratio } = skyAxes(o), k = Math.tan(o.sizeArcmin / 120 * D2R);
+        const u = turn(mul(major, k)), w = turn(mul(across, k * ratio));
+        const ends = [add(n, u), sub(n, u), add(n, w), sub(n, w)].map(v => cam.projectDir(v));
+        if (ends.every(Boolean)) px = Math.hypot(ends[0][0] - ends[1][0], ends[0][1] - ends[1][1]) / 2;
+        if (px > 2.5) this.drawGlow(q, ends, false);
+      }
+      const r = 1.4, dot = clamp((6 - px) / 3, 0, 1);
+      if (dot > 0) {
+        ctx.save(); ctx.globalAlpha *= dot * .8;
+        ctx.fillStyle = `rgb(${KIND_COLORS.Galaxy.join(",")})`; ctx.beginPath(); ctx.arc(q[0], q[1], r, 0, Math.PI * 2); ctx.fill();
+        ctx.restore();
+      }
+      if (isSel && !mine) { ctx.strokeStyle = COLORS.sel; ctx.lineWidth = 1.2; ctx.beginPath(); ctx.arc(q[0], q[1], r + 4, 0, Math.PI * 2); ctx.stroke(); }
+      if (!up) ctx.restore();
+      this.hits.push({ x: q[0], y: q[1], r: Math.max(5, Math.min(px * .5, 12)), id: o.id, name: o.name });
+      if (isSel || mine || px > 6) this.labels.push({ text: isSel || mine ? `${o.messier || o.name} · ${lyText(o.distLy)}` : o.messier || o.name, x: q[0], y: q[1],
+        offset: Math.max(r, Math.min(px * .3, 10)) + 4, color: isSel ? COLORS.sel : mine ? COLORS.scope : up ? COLORS.dim : "rgba(140,150,170,.45)",
+        size: isSel || mine ? 12 : 10.5, priority: isSel ? 90 : mine ? 80 : 15 - (o.mag ?? 12) - (up ? 0 : 15) });
+    }
   }
 
   // --- the Milky Way ----------------------------------------------------------------------------------------
