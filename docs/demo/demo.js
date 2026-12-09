@@ -151,7 +151,7 @@
   const RATES = [0, 2, 4, 8, 16, 32, 0.3 / 0.0042, 1 / 0.0042, 2 / 0.0042, 4 / 0.0042]; // ×sidereal (0.0042°/s), 1-9
   const scope = { alt: 0, az: 0, target: null, targetName: null, onArrive: null, eq: null, moves: { alt: 0, az: 0 }, moveAt: { alt: 0, az: 0 } };
   const aligned = [];
-  let changed = true;
+  let changed = true, alignmentCleared = false;
 
   function addLog(message, isError) {
     log.push({ time: siteClock(now(), true), message, isError: !!isError });
@@ -178,10 +178,12 @@
         followUnsupported: "Following satellites isn't in this demo: download OpenGoTo and try it with the simulator." });
       scope.alt = t.altDeg ?? 0; scope.az = t.azDeg ?? 0;
       scope.eq = S.telescope.tracking ? raDec(scope.alt, scope.az, now()) : null;
+      const preAligned = !aligned.length && !alignmentCleared && preAlign();
       S.alignment = { ...template.alignment, points: aligned.map(a => a.text) };
       if (aligned.length) S.telescope.alignmentInfo = S.alignment.info = alignedText();
       addLog(`Connected: ${S.connection.options.find(o => o.kind === kind).label}.`);
-      if (!aligned.length) addLog(template.lastMessage);
+      if (preAligned) addLog(`Aligned on ${preAligned}, so GoTo lands on target. To try aligning yourself, clear it in Alignment.`);
+      else if (!aligned.length) addLog(template.lastMessage);
     }, 1200);
   }
   function disconnect() {
@@ -234,6 +236,23 @@
     S.telescope.alignmentInfo = S.alignment.info = alignedText();
     addLog(`Aligned on ${o.name}.`);
     return ok(S.lastMessage);
+  }
+  /**
+   * Aligns the demo telescope before it is first used, on the two brightest named stars well up and far
+   * apart, as a real one is at the start of a night. Their names, or null if none is up.
+   */
+  function preAlign() {
+    const ms = now(), up = [...byId.values()]
+      .filter(o => o.kind === "Star" && o.starName && o.mag < 1.6)
+      .map(o => ({ o, hz: altAz(o.ra, o.dec, ms) })).filter(s => s.hz.alt > 20 && s.hz.alt < 75)
+      .sort((a, b) => a.o.mag - b.o.mag);
+    const first = up[0], second = first && up.find(s => Math.abs(((s.hz.az - first.hz.az + 540) % 360) - 180) > 60);
+    if (!second) return null;
+    const name = s => s.o.starName || s.o.name;
+    // The first star takes out the mount's couple of degrees (see tick); the second, what is left.
+    const miss = Math.hypot(1.1, 1.8 * Math.cos(first.hz.alt * D2R));
+    aligned.push({ id: first.o.id, text: `${name(first)} (corrected by ${miss.toFixed(2)}°)` }, { id: second.o.id, text: `${name(second)} (corrected by 4.6′)` });
+    return `${name(first)} and ${name(second)}`;
   }
   const alignedText = () => `Aligned on ${aligned.length} object${aligned.length > 1 ? "s" : ""}.`;
 
@@ -434,7 +453,7 @@
       case "goto": return needConnected() || (S.selected ? gotoTarget(S.selected.title, find(S.selected.id)) : no("Select an object first."));
       case "sync": return needConnected() || (S.selected ? align(S.selected.id) : no("Select an object first."));
       case "clearAlignment":
-        aligned.length = 0; S.alignment.points = [];
+        aligned.length = 0; S.alignment.points = []; alignmentCleared = true;
         S.telescope.alignmentInfo = S.alignment.info = template.telescope.alignmentInfo;
         addLog("Alignment cleared.");
         return ok();
