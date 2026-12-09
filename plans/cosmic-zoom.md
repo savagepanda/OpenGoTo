@@ -245,8 +245,6 @@ sky, tracking, and the planets and satellites seen from outside. They can ship b
 - Replace the hand-compiled `data/distances.csv` values with catalogue ones where a catalogue exists:
   Harris (VizieR VII/202) for the globular clusters, Cantat-Gaudin et al. 2020 (J/A+A/640/A1) for the
   open clusters, NED-D for the galaxies. The levels draw whatever DistLy holds, so only the build changes.
-- The demo's catalogue was recorded before every naked-eye star was added, so its Stars level has only
-  the ~290 bright stars; re-recording the whole demo brings in the rest.
 - Zooming out on the phone remote.
 - Distances for the rest of the NGC/IC galaxies, from redshift (the rough rule `ObjectInfo.Velocity`
   already uses), marked as rough.
