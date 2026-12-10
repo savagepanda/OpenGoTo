@@ -40,9 +40,23 @@ public sealed class SessionContext : SynchronizationContext, IDisposable
     /// <summary>Raised (on the session thread) when a posted callback throws.</summary>
     public event EventHandler<Exception>? UnhandledException;
 
-    public override void Post(SendOrPostCallback d, object? state)
+    /// <summary>Queues <paramref name="d"/> to run on the session thread; once disposed, it is dropped.</summary>
+    public override void Post(SendOrPostCallback d, object? state) => TryPost(d, state);
+
+    /// <summary>
+    /// Queues <paramref name="d"/> to run on the session thread. False once the context is disposed: then it
+    /// will never run.
+    /// </summary>
+    public bool TryPost(SendOrPostCallback d, object? state)
     {
-        if (!_queue.IsAddingCompleted) _queue.Add((d, state));
+        try
+        {
+            return _queue.TryAdd((d, state));
+        }
+        catch (InvalidOperationException)
+        {
+            return false; // disposed (CompleteAdding) after the check; may come from a timer's thread, so never throw
+        }
     }
 
     public override void Send(SendOrPostCallback d, object? state)
@@ -54,12 +68,13 @@ public sealed class SessionContext : SynchronizationContext, IDisposable
         }
         using var done = new ManualResetEventSlim();
         Exception? error = null;
-        Post(_ =>
-        {
-            try { d(state); }
-            catch (Exception ex) { error = ex; }
-            finally { done.Set(); }
-        }, null);
+        if (!TryPost(_ =>
+            {
+                try { d(state); }
+                catch (Exception ex) { error = ex; }
+                finally { done.Set(); }
+            }, null))
+            throw new ObjectDisposedException(nameof(SessionContext));
         done.Wait();
         if (error is not null) throw new AggregateException(error);
     }
@@ -80,11 +95,14 @@ public static class SynchronizationContextExtensions
     {
         if (SynchronizationContext.Current == context) return RunNow(f);
         var tcs = new TaskCompletionSource<T>(TaskCreationOptions.RunContinuationsAsynchronously);
-        context.Post(_ =>
+        void Run(object? _)
         {
             try { tcs.SetResult(f()); }
             catch (Exception ex) { tcs.SetException(ex); }
-        }, null);
+        }
+        // A disposed session (a telescope that was removed) fails the call rather than leaving it waiting forever.
+        if (context is not SessionContext session) context.Post(Run, null);
+        else if (!session.TryPost(Run, null)) tcs.SetException(new ObjectDisposedException(nameof(SessionContext)));
         return tcs.Task;
     }
 

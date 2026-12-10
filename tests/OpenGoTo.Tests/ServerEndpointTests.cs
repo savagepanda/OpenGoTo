@@ -43,6 +43,27 @@ public sealed class ServerEndpointTests : IAsyncLifetime
 
     private static (bool Ok, string Message) Result(JsonElement e) => (e.GetProperty("ok").GetBoolean(), e.GetProperty("message").GetString() ?? "");
 
+    // --- event streams ----------------------------------------------------------------------------
+
+    [Fact]
+    public async Task Removing_the_telescope_ends_its_event_streams()
+    {
+        using var desk = await _http.GetAsync("api/desk/events", HttpCompletionOption.ResponseHeadersRead);
+        using var phone = await _http.GetAsync("api/events", HttpCompletionOption.ResponseHeadersRead);
+        var deskStream = await desk.Content.ReadAsStreamAsync();
+        var phoneStream = await phone.Content.ReadAsStreamAsync();
+        var buffer = new byte[64 * 1024];
+        Assert.True(await deskStream.ReadAsync(buffer) > 0); // the first state
+        Assert.True(await phoneStream.ReadAsync(buffer) > 0);
+
+        Assert.True(await _server.Rigs.RemoveAsync(ServerHost.RigId));
+
+        // Both end at once, rather than hanging until the browser gives up.
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(4));
+        foreach (var stream in new[] { deskStream, phoneStream })
+            while (await stream.ReadAsync(buffer, timeout.Token) > 0) { }
+    }
+
     // --- pages ------------------------------------------------------------------------------------
 
     [Fact]

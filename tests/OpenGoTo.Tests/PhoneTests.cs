@@ -288,6 +288,24 @@ public sealed class PhoneApiTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Quick_taps_always_end_stopped()
+    {
+        // Each tap's start and stop are sent at once, on two connections, so they race each other in.
+        // Whichever wins, the telescope must get any start before its stop: a stop handed on first would
+        // leave the axis moving with nothing to stop it.
+        for (int tap = 0; tap < 100; tap++)
+        {
+            var start = _http.PostAsJsonAsync("api/move", new { axis = "az", dir = 1, client = "page-a", seq = 2 * tap + 1 });
+            var stop = _http.PostAsJsonAsync("api/move", new { axis = "az", dir = 0, client = "page-a", seq = 2 * tap + 2 });
+            foreach (var r in await Task.WhenAll(start, stop)) r.EnsureSuccessStatusCode();
+        }
+        var calls = _bridge.Calls.ToArray();
+        Assert.Equal("move Azimuth 0", calls[^1]);
+        for (int i = 0; i + 1 < calls.Length; i++)
+            if (calls[i] == "move Azimuth 1") Assert.Equal("move Azimuth 0", calls[i + 1]);
+    }
+
+    [Fact]
     public async Task A_move_that_arrives_after_its_stop_is_ignored()
     {
         // The page sent move (1), a repeat (2) and the stop (3); the repeat got there last.

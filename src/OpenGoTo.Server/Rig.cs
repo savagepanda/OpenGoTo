@@ -11,6 +11,7 @@ namespace OpenGoTo.Server;
 public sealed class Rig : IAsyncDisposable
 {
     private readonly ILogger _log;
+    private readonly CancellationTokenSource _closing = new();
 
     private Rig(string id, string folder, SessionContext context, TelescopeSession session, ILogger log)
     {
@@ -33,6 +34,9 @@ public sealed class Rig : IAsyncDisposable
     public WebPrompt Prompt { get; }
     public SessionPhoneBridge Bridge { get; }
     public PhoneApi Api { get; }
+
+    /// <summary>Cancelled when the telescope is removed or the server stops: long requests (event streams) end then.</summary>
+    public CancellationToken Closing => _closing.Token;
 
     /// <summary>The telescope's key: whoever has it can use this telescope (it is in the telescope's link and QR code).</summary>
     public string Key => Session.Settings.PhoneKey;
@@ -76,6 +80,7 @@ public sealed class Rig : IAsyncDisposable
 
     public async ValueTask DisposeAsync()
     {
+        _closing.Cancel();
         await Api.DisposeAsync();
         try
         {

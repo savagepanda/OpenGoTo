@@ -70,7 +70,11 @@ public interface IPhoneBridge
     Task<PhoneState> GetStateAsync();
     Task<PhoneSky> GetSkyAsync();
 
-    /// <summary>Starts moving an axis at the current speed (direction -1 or 1, replacing any motion on that axis), or stops it (0).</summary>
+    /// <summary>
+    /// Starts moving an axis at the current speed (direction -1 or 1, replacing any motion on that axis), or stops it (0).
+    /// Must hand the request on (queue it for the telescope) before returning, without blocking: the API calls it
+    /// under a lock so moves keep the order they were decided in. The same goes for <see cref="AbortAsync"/>.
+    /// </summary>
     Task MoveAsync(MountAxis axis, int direction);
 
     Task SetRateAsync(int rate);

@@ -93,8 +93,13 @@ public sealed class PhoneApi : IAsyncDisposable
         api.MapPost("/stop", Handler(async c =>
         {
             var self = Of(c);
-            lock (self._gate) self._held.Clear();
-            await self.Bridge.AbortAsync();
+            Task stopped;
+            lock (self._gate)
+            {
+                self._held.Clear();
+                stopped = self.Bridge.AbortAsync(); // under the lock: after any move decided before it (see MoveAsync)
+            }
+            await stopped;
             return new PhoneResult(true, "Stopped.");
         }));
         api.MapPost("/rate", async (HttpContext c, RateRequest req) =>
@@ -216,15 +221,21 @@ public sealed class PhoneApi : IAsyncDisposable
         _ => null,
     };
 
-    private async Task MoveAsync(MountAxis axis, int direction, string? client, long seq)
+    /// <summary>
+    /// Passes a move on to the bridge, unless it was overtaken or repeats one already under way. The bridge
+    /// is called while still holding <see cref="_gate"/>: it hands requests on in the order it is called (see
+    /// <see cref="IPhoneBridge.MoveAsync"/>), so the telescope gets them in the order they were decided. A quick
+    /// tap's start and stop come in on two connections at once; if the stop were handed on first, the start
+    /// would leave the axis moving with nothing to stop it.
+    /// </summary>
+    private Task MoveAsync(MountAxis axis, int direction, string? client, long seq)
     {
-        bool start;
         lock (_gate)
         {
             if (!string.IsNullOrEmpty(client) && seq > 0)
             {
                 if (client.Length > 64) client = client[..64];
-                if (_lastSeq.TryGetValue((client, axis), out long last) && seq <= last) return; // overtaken by a later request
+                if (_lastSeq.TryGetValue((client, axis), out long last) && seq <= last) return Task.CompletedTask; // overtaken by a later request
                 if (_lastSeq.Count > 256) _lastSeq.Clear(); // pages come and go; forgetting old ones is harmless
                 _lastSeq[(client, axis)] = seq;
             }
@@ -232,16 +243,14 @@ public sealed class PhoneApi : IAsyncDisposable
             if (direction == 0)
             {
                 _held.Remove(axis);
-                start = false;
             }
             else
             {
                 _held[axis] = (direction, Environment.TickCount64);
-                start = !had || previous.Direction != direction;
-                if (!start) return; // a repeat while held: only keeps the watchdog happy
+                if (had && previous.Direction == direction) return Task.CompletedTask; // a repeat while held: only keeps the watchdog happy
             }
+            return Bridge.MoveAsync(axis, direction);
         }
-        await Bridge.MoveAsync(axis, start ? direction : 0);
     }
 
     /// <summary>Server-sent events: the state now, then again whenever it changes (at most 5 times a second) or every 5 seconds.</summary>
@@ -253,7 +262,9 @@ public sealed class PhoneApi : IAsyncDisposable
         c.Response.Headers.CacheControl = "no-store";
         c.Response.Headers["X-Accel-Buffering"] = "no"; // nginx and friends: don't hold the stream back
         var json = c.RequestServices.GetService<IOptions<JsonOptions>>()?.Value.SerializerOptions ?? new JsonSerializerOptions(JsonSerializerDefaults.Web);
-        using var changed = new SemaphoreSlim(0);
+        // Not disposed: the bridge can raise Changed (from its copy of the handlers) after this stream has
+        // ended, and a Release on a disposed semaphore would throw into whatever raised it.
+        var changed = new SemaphoreSlim(0);
         void OnChanged(object? sender, EventArgs e)
         {
             if (changed.CurrentCount == 0) changed.Release();
@@ -287,6 +298,10 @@ public sealed class PhoneApi : IAsyncDisposable
         {
             // The browser went away.
         }
+        catch (ObjectDisposedException)
+        {
+            // The telescope was removed.
+        }
         finally
         {
             if (events is not null) events.Changed -= OnChanged;
@@ -300,16 +315,20 @@ public sealed class PhoneApi : IAsyncDisposable
         {
             while (await timer.WaitForNextTickAsync(ct))
             {
-                List<MountAxis> expired;
+                var stops = new List<Task>();
                 lock (_gate)
                 {
                     long now = Environment.TickCount64;
-                    expired = _held.Where(h => now - h.Value.Stamp > MoveTimeout.TotalMilliseconds).Select(h => h.Key).ToList();
-                    foreach (var axis in expired) _held.Remove(axis);
+                    foreach (var axis in _held.Where(h => now - h.Value.Stamp > MoveTimeout.TotalMilliseconds).Select(h => h.Key).ToList())
+                    {
+                        _held.Remove(axis);
+                        // Under the lock: a late repeat that starts the axis again is handed on after this stop.
+                        stops.Add(Bridge.MoveAsync(axis, 0));
+                    }
                 }
-                foreach (var axis in expired)
+                foreach (var stop in stops)
                 {
-                    try { await Bridge.MoveAsync(axis, 0); }
+                    try { await stop; }
                     catch (Exception) { /* the next tick or the app's own stop handles it */ }
                 }
             }
@@ -324,15 +343,15 @@ public sealed class PhoneApi : IAsyncDisposable
     {
         _stop.Cancel();
         if (_watchdog is not null) await _watchdog;
-        List<MountAxis> moving;
+        var stops = new List<Task>();
         lock (_gate)
         {
-            moving = [.. _held.Keys];
+            foreach (var axis in _held.Keys) stops.Add(Bridge.MoveAsync(axis, 0));
             _held.Clear();
         }
-        foreach (var axis in moving)
+        foreach (var stop in stops)
         {
-            try { await Bridge.MoveAsync(axis, 0); } catch (Exception) { }
+            try { await stop; } catch (Exception) { }
         }
     }
 

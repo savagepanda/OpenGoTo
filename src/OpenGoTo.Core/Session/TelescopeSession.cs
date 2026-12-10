@@ -29,6 +29,7 @@ public partial class TelescopeSession : ObservableObject
     private readonly SessionTimer _statusTimer;
     private readonly SessionTimer _clockTimer;
     private readonly SessionTimer _weatherTimer;
+    private SessionTimer _positionsTimer;
     private readonly OpenMeteoClient _weatherClient = new();
     private CancellationTokenSource? _weatherFetch;
     private IMount? _mount;
@@ -76,6 +77,8 @@ public partial class TelescopeSession : ObservableObject
         _clockTimer.Start();
         UpdateClock();
         _weatherTimer = new SessionTimer(_context, TimeSpan.FromMinutes(30), RefreshWeatherAsync);
+        _positionsTimer = new SessionTimer(_context, _positionsInterval, RefreshPositions);
+        _positionsTimer.Start();
 
         RefreshTonight();
         RefreshAlignmentStars();
@@ -469,6 +472,7 @@ public partial class TelescopeSession : ObservableObject
     {
         _clockTimer.Stop();
         _weatherTimer.Stop();
+        _positionsTimer.Stop();
         _statusTimer.Stop();
         _weatherFetch?.Cancel();
         StopMovers();
@@ -1315,11 +1319,32 @@ public partial class TelescopeSession : ObservableObject
         LastMessage = message;
     }
 
-    /// <summary>Refreshes positions in the visible lists (called every minute by the window).</summary>
+    /// <summary>
+    /// Brings what moves with the sky up to date: the selected object's details (altitude, rising or setting,
+    /// rating), the search results and alignment stars, and the weather views. Runs every
+    /// <see cref="PositionsRefreshInterval"/>; Tonight is rebuilt only when asked for.
+    /// </summary>
     public void RefreshPositions()
     {
         UpdateSelectedDetails();
+        UpdateSearchResults();
         RefreshAlignmentStars();
         UpdateWeatherViews();
     }
+
+    /// <summary>How often <see cref="RefreshPositions"/> runs (a minute; shorter in tests).</summary>
+    public TimeSpan PositionsRefreshInterval
+    {
+        get => _positionsInterval;
+        set
+        {
+            if (value <= TimeSpan.Zero || value == _positionsInterval) return;
+            _positionsInterval = value;
+            bool running = _positionsTimer.IsEnabled;
+            _positionsTimer.Dispose();
+            _positionsTimer = new SessionTimer(_context, value, RefreshPositions);
+            if (running) _positionsTimer.Start();
+        }
+    }
+    private TimeSpan _positionsInterval = TimeSpan.FromMinutes(1);
 }

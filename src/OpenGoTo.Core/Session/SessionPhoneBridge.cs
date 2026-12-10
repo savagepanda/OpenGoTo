@@ -47,6 +47,7 @@ public sealed class SessionPhoneBridge : IPhoneBridge, IPhoneEvents, IDisposable
         return await Task.Run(() => PhoneSkyBuilder.Build(vm.Catalog, site, DateTime.UtcNow, synced, horizon));
     }
 
+    // Queued on the session thread at once, in call order, as IPhoneBridge.MoveAsync asks.
     public Task MoveAsync(MountAxis axis, int direction) => OnUi(() => vm.PhoneMoveAsync(axis, direction));
     public Task SetRateAsync(int rate) => OnUi(() => { vm.PhoneSetRate(rate); return Task.CompletedTask; });
     public Task<PhoneResult> GotoAsync(string id) => OnUi(() => vm.PhoneGotoAsync(id));

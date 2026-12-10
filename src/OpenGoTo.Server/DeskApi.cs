@@ -171,12 +171,17 @@ public static class DeskApi
     /// Server-sent events: the state now, then whenever it changes (at most 5 times a second, or 20 while
     /// the arrow buttons move the telescope, so the view keeps up) or every 5 seconds.
     /// </summary>
-    private static async Task StreamAsync(HttpContext c, Rig rig, CancellationToken ct)
+    private static async Task StreamAsync(HttpContext c, Rig rig, CancellationToken requestAborted)
     {
+        // Ends when the page goes away or the telescope is removed.
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(requestAborted, rig.Closing);
+        var ct = linked.Token;
         c.Response.ContentType = "text/event-stream";
         c.Response.Headers["X-Accel-Buffering"] = "no";
         var json = c.RequestServices.GetRequiredService<IOptions<JsonOptions>>().Value.SerializerOptions;
-        using var changed = new SemaphoreSlim(0);
+        // Not disposed: the session can raise Changed (from its copy of the handlers) after this stream has
+        // ended, and a Release on a disposed semaphore would throw into whatever the session was doing.
+        var changed = new SemaphoreSlim(0);
         void OnChanged(object? sender, EventArgs e)
         {
             if (changed.CurrentCount == 0) changed.Release();
@@ -187,7 +192,7 @@ public static class DeskApi
             string? last = null;
             while (!ct.IsCancellationRequested)
             {
-                var state = await rig.Context.InvokeAsync(() => Build(rig));
+                var state = await rig.Context.InvokeAsync(() => Build(rig)).WaitAsync(ct);
                 string payload = JsonSerializer.Serialize(state, json);
                 await c.Response.WriteAsync(payload == last ? ": keep-alive\n\n" : $"event: state\ndata: {payload}\n\n", ct);
                 await c.Response.Body.FlushAsync(ct);
@@ -197,7 +202,7 @@ public static class DeskApi
                 await Task.Delay(moving ? 50 : 200, ct); // gather a burst of changes into one event
             }
         }
-        catch (Exception ex) when (ex is OperationCanceledException or IOException)
+        catch (Exception ex) when (ex is OperationCanceledException or IOException or ObjectDisposedException)
         {
         }
         finally
