@@ -19,10 +19,10 @@ args = args.Where(a => a != "--open-browser").ToArray(); // not a configuration 
 string dataFolder = DataFolder.Resolve(args);
 Directory.CreateDirectory(dataFolder);
 var config = ServerConfig.LoadOrCreate(dataFolder);
-var addresses = PhoneCertificates.LocalAddresses();
 var authority = PhoneCertificates.LoadOrCreateAuthority(dataFolder);
-var certificate = PhoneCertificates.LoadOrCreateServerCertificate(dataFolder, authority, addresses);
-var server = new ServerContext(dataFolder, config, authority, addresses);
+// The addresses and the certificate naming them follow the computer from one network to another.
+using var identity = new PhoneServerIdentity(dataFolder, authority);
+var server = new ServerContext(dataFolder, config, authority, identity.Addresses);
 
 var builder = WebApplication.CreateBuilder(new WebApplicationOptions { Args = args, ContentRootPath = AppContext.BaseDirectory });
 builder.Host.UseWindowsService(o => o.ServiceName = "OpenGoTo");
@@ -31,7 +31,7 @@ builder.Logging.AddFilter("Microsoft.AspNetCore", LogLevel.Warning);
 builder.WebHost.ConfigureKestrel(k =>
 {
     k.AddServerHeader = false;
-    k.ListenAnyIP(config.HttpsPort, l => l.UseHttps(certificate));
+    k.ListenAnyIP(config.HttpsPort, l => l.UseHttps(h => h.ServerCertificateSelector = (_, _) => identity.Certificate));
     if (config.HttpOnAllInterfaces) k.ListenAnyIP(config.HttpPort);
     else k.Listen(IPAddress.Loopback, config.HttpPort);
 });
@@ -128,8 +128,18 @@ app.Lifetime.ApplicationStarted.Register(() =>
     var log = app.Services.GetRequiredService<ILogger<ServerContext>>();
     log.LogInformation("OpenGoTo server {Version}. Data folder: {Folder}", OpenGoTo.Core.AppInfo.Version, dataFolder);
     log.LogInformation("Server page on this computer: http://localhost:{Port}/#admin={Key}", config.HttpPort, config.AdminKey);
-    foreach (var a in addresses)
+    foreach (var a in server.Addresses)
         log.LogInformation("Server page on the network:   https://{Address}:{Port}/#admin={Key}", ServerContext.HostText(a), config.HttpsPort, config.AdminKey);
+    identity.Changed += (_, change) =>
+    {
+        server.Addresses = change.Addresses;
+        log.LogInformation("Network addresses now {Addresses}{Certificate}",
+            change.Addresses.Count == 0 ? "none" : string.Join(", ", change.Addresses),
+            change.NewCertificate ? " (made a new certificate for them)" : "");
+    };
+    identity.RefreshFailed += (_, ex) => log.LogWarning("Could not check the network addresses: {Message}", ex.Message);
+    identity.Refresh(); // anything that changed while starting up
+    identity.Start();
     if (openBrowser)
     {
         try

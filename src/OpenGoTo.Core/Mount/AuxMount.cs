@@ -219,11 +219,8 @@ public sealed class AuxMount : IMount
         var (motorAz, motorAlt) = await GetMotorAnglesAsync(ct).ConfigureAwait(false);
         var hz = Transforms.ToHorizontal(actual, _site(), _clock());
         var apparent = AddRefraction(hz);
-        var before = Alignment.Snapshot();
-        Alignment.AddPoint(new AlignmentModel.Point(motorAz, motorAlt, apparent.AzDeg, apparent.AltDeg, ""));
-        if (CheckAlignment && Alignment.Implausibility() is { } why)
+        if (AddAlignmentPoint(new AlignmentModel.Point(motorAz, motorAlt, apparent.AzDeg, apparent.AltDeg, "")) is { } why)
         {
-            Alignment.Restore(before);
             throw new InvalidOperationException(
                 $"Not aligned: {why}. That object is probably not the one centred in the eyepiece, or an earlier alignment " +
                 "was on the wrong star. Check which star is centred, or clear the alignment and start again. " +
@@ -235,6 +232,18 @@ public sealed class AuxMount : IMount
     }
 
     /// <summary>
+    /// Adds a sync point, or with <see cref="CheckAlignment"/> refuses one that makes the model implausible
+    /// (returning why). Refused, it is never in the model: the tracking and limit loops, which read it on
+    /// their own threads, can't point the telescope with it even for a moment.
+    /// </summary>
+    private string? AddAlignmentPoint(AlignmentModel.Point point)
+    {
+        if (CheckAlignment) return Alignment.AddPointIfPlausible(point);
+        Alignment.AddPoint(point);
+        return null;
+    }
+
+    /// <summary>
     /// Syncs on something on the ground centred in the eyepiece, seen in direction <paramref name="apparent"/>
     /// (as it appears: no starlight refraction is added). The telescope then stays still instead of
     /// tracking the sky, which would carry it off the landmark.
@@ -243,11 +252,8 @@ public sealed class AuxMount : IMount
     {
         await StopFollowingAsync().ConfigureAwait(false);
         var (motorAz, motorAlt) = await GetMotorAnglesAsync(ct).ConfigureAwait(false);
-        var before = Alignment.Snapshot();
-        Alignment.AddPoint(new AlignmentModel.Point(motorAz, motorAlt, apparent.AzDeg, apparent.AltDeg, label, IsLandmark: true));
-        if (CheckAlignment && Alignment.Implausibility() is { } why)
+        if (AddAlignmentPoint(new AlignmentModel.Point(motorAz, motorAlt, apparent.AzDeg, apparent.AltDeg, label, IsLandmark: true)) is { } why)
         {
-            Alignment.Restore(before);
             throw new InvalidOperationException(
                 $"Not aligned: {why}. That landmark is probably not the one centred in the eyepiece, its position on the map is off, " +
                 "or an earlier alignment was on the wrong object. Check which one is centred, or clear the alignment and start again. " +
@@ -357,8 +363,7 @@ public sealed class AuxMount : IMount
     {
         if (!Alignment.IsAligned)
             throw new InvalidOperationException("Align on a star before fine-tuning the pointing.");
-        Alignment.AltCorrectionArcmin = altArcmin;
-        Alignment.AzCorrectionArcmin = azArcmin;
+        Alignment.SetCorrection(altArcmin, azArcmin);
         _lastGuideRate[0] = _lastGuideRate[1] = int.MinValue; // send fresh tracking rates
         if (_track is not { } target || IsGotoInProgress || _axisRates[0] != 0 || _axisRates[1] != 0) return;
         if (_trackingEnabled) return;
@@ -570,12 +575,25 @@ public sealed class AuxMount : IMount
 
                 foreach (var axis in new[] { MountAxis.Azimuth, MountAxis.Altitude })
                 {
-                    int rate = _axisRates[(int)axis];
+                    int a = (int)axis;
+                    int rate, generation;
+                    lock (_moveSync) (rate, generation) = (_axisRates[a], _moveGeneration[a]);
                     if (rate == 0 || MoveLimitProblem(axis, rate, motorAz, motorAlt) is not { } problem) continue;
-                    if (_axisRates[(int)axis] != rate) continue; // the button was let go or changed meanwhile
+                    // The button can be let go, pressed again or turned round while this was deciding. A newer
+                    // press was checked against the limits itself and owns the axis: this stop must not end it,
+                    // nor mark the axis as still once it has set it going.
+                    bool StillThatMove()
+                    {
+                        lock (_moveSync) return _moveGeneration[a] == generation;
+                    }
                     byte device = axis == MountAxis.Azimuth ? AuxDevice.AzmMotor : AuxDevice.AltMotor;
-                    await RequestAsync(device, AuxCommand.MovePos, [0], ct, urgent: true).ConfigureAwait(false);
-                    _axisRates[(int)axis] = 0;
+                    if (await RequestCoreAsync(device, AuxCommand.MovePos, [0], urgent: true, StillThatMove, ct).ConfigureAwait(false) is null)
+                        continue;
+                    lock (_moveSync)
+                    {
+                        if (_moveGeneration[a] != generation) continue;
+                        _axisRates[a] = 0;
+                    }
                     Log?.Invoke(this, $"Stopped: {problem}");
                     if (_axisRates[0] == 0 && _axisRates[1] == 0) await TrackCurrentPositionAsync(ct).ConfigureAwait(false);
                 }

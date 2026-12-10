@@ -159,6 +159,61 @@ public class AlignmentModelTests
         model.AddPoint(new(10.5, 20.5, 30.5, 40.5, "b"));
         Assert.Single(model.Points);
     }
+
+    [Fact]
+    public void A_wrong_star_is_refused_without_ever_being_in_the_model()
+    {
+        var hidden = new HiddenMount(40, 0.5, -0.3, 1, 1);
+        var model = Align(hidden, 2);
+        model.SetCorrection(3, -2);
+        var before = model.Points.ToArray();
+        double tilt = model.TiltDeg;
+
+        // The telescope is on one star (60° in the south), but the point says another, 70° away.
+        var (maz, malt) = hidden.SkyToMotor(new HorizontalCoordinates(60, 170));
+        string? why = model.AddPointIfPlausible(new AlignmentModel.Point(maz, malt, 260, 25, ""));
+        Assert.NotNull(why);
+        Assert.Equal(before, model.Points);
+        Assert.Equal(tilt, model.TiltDeg);
+        Assert.Equal((3.0, -2.0), (model.AltCorrectionArcmin, model.AzCorrectionArcmin));
+
+        // The right one goes in.
+        Assert.Null(model.AddPointIfPlausible(new AlignmentModel.Point(maz, malt, 170, 60, "")));
+        Assert.Equal(3, model.Points.Count);
+    }
+
+    [Fact]
+    public async Task The_model_can_be_read_while_it_changes()
+    {
+        // The tracking and limit loops read it on their own threads while the session aligns.
+        var hidden = new HiddenMount(40, 0.5, -0.3, 1, 1);
+        var model = new AlignmentModel();
+        using var stop = new CancellationTokenSource(TimeSpan.FromMilliseconds(500));
+        var writer = Task.Run(() =>
+        {
+            for (int i = 0; !stop.IsCancellationRequested; i++)
+            {
+                var star = Stars[i % Stars.Length];
+                var (maz, malt) = hidden.SkyToMotor(star);
+                model.AddPoint(new AlignmentModel.Point(maz, malt, star.AzDeg, star.AltDeg, ""));
+                model.LabelLastPoint("star " + i);
+                if (i % 7 == 6) model.Clear();
+            }
+        });
+        var reader = Task.Run(() =>
+        {
+            while (!stop.IsCancellationRequested)
+            {
+                _ = model.Describe();
+                _ = model.Implausibility();
+                foreach (var p in model.Points) _ = model.ErrorArcmin(p);
+                var sky = model.MotorToSky(10, 20);
+                Assert.True(double.IsFinite(sky.AltDeg) && double.IsFinite(sky.AzDeg));
+                _ = model.SkyToMotor(sky);
+            }
+        });
+        await Task.WhenAll(writer, reader);
+    }
 }
 
 public class MountIntegrationTests

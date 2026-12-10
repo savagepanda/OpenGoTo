@@ -185,22 +185,34 @@ public static class PhoneCertificates
         return addresses.All(have.Contains);
     }
 
+    /// <summary>Most addresses a new server certificate keeps from the one it replaces (see <see cref="LoadOrCreateServerCertificate"/>).</summary>
+    public const int MaxRememberedAddresses = 16;
+
     /// <summary>
     /// Loads the saved server certificate if it still covers this PC's addresses, or makes a new one.
-    /// Reusing it means the phone does not have to accept a new certificate every time.
+    /// Reusing it means the phone does not have to accept a new certificate every time. A new one also
+    /// names the addresses the one before it did (the most recent <see cref="MaxRememberedAddresses"/>),
+    /// so moving back and forth between two networks (home and the telescope's WiFi) needs no new one.
     /// </summary>
     public static X509Certificate2 LoadOrCreateServerCertificate(string folder, X509Certificate2 authority, IReadOnlyList<IPAddress> addresses)
     {
         string path = Path.Combine(folder, "phone-server.pfx");
+        var current = addresses.Where(IsLocalAddress).Where(a => !IPAddress.IsLoopback(a)).Distinct().ToList();
+        List<IPAddress> earlier = [];
         if (File.Exists(path))
         {
             try
             {
                 var existing = X509CertificateLoader.LoadPkcs12FromFile(path, null);
-                if (existing.HasPrivateKey && IsSignedBy(existing, authority) && Covers(existing, addresses.Where(IsLocalAddress)))
+                if (existing.HasPrivateKey && IsSignedBy(existing, authority))
                 {
-                    MakeOwnerOnly(path);
-                    return existing;
+                    if (Covers(existing, current))
+                    {
+                        MakeOwnerOnly(path);
+                        return existing;
+                    }
+                    earlier = existing.Extensions.OfType<X509SubjectAlternativeNameExtension>().FirstOrDefault()?
+                        .EnumerateIPAddresses().Where(a => !IPAddress.IsLoopback(a) && !current.Contains(a)).ToList() ?? [];
                 }
             }
             catch (CryptographicException)
@@ -208,7 +220,8 @@ public static class PhoneCertificates
             }
         }
         string host = Dns.GetHostName();
-        var cert = CreateServerCertificate(authority, ["localhost", host + ".local"], addresses.Append(IPAddress.Loopback));
+        var keep = current.Concat(earlier.Take(Math.Max(0, MaxRememberedAddresses - current.Count)));
+        var cert = CreateServerCertificate(authority, ["localhost", host + ".local"], keep.Append(IPAddress.Loopback));
         Directory.CreateDirectory(folder);
         WriteOwnerOnly(path, cert.Export(X509ContentType.Pfx));
         return cert;

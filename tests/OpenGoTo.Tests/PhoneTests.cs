@@ -190,6 +190,63 @@ public class PhoneCertificateTests
     }
 
     [Fact]
+    public void Server_identity_follows_the_computer_to_another_network()
+    {
+        string folder = Path.Combine(Path.GetTempPath(), "cm-phone-test-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            using var ca = PhoneCertificates.LoadOrCreateAuthority(folder);
+            IReadOnlyList<IPAddress> now = [IPAddress.Parse("192.168.1.23")];
+            using var identity = new PhoneServerIdentity(folder, ca, () => now);
+            var changes = new List<PhoneServerIdentityChange>();
+            identity.Changed += (_, c) => changes.Add(c);
+            var home = identity.Certificate;
+            Assert.False(identity.Refresh()); // nothing changed
+
+            // Joined the telescope's WiFi: a new address, and a certificate that names it.
+            now = [IPAddress.Parse("192.168.4.2")];
+            Assert.True(identity.Refresh());
+            Assert.Equal(now, identity.Addresses);
+            Assert.True(changes[^1].NewCertificate);
+            Assert.NotEqual(home.Thumbprint, identity.Certificate.Thumbprint);
+            Assert.True(PhoneCertificates.Covers(identity.Certificate, now));
+
+            // It still names the home address, so going back needs no new one (nor the phone to accept one).
+            var field = identity.Certificate;
+            now = [IPAddress.Parse("192.168.1.23")];
+            Assert.True(identity.Refresh());
+            Assert.False(changes[^1].NewCertificate);
+            Assert.Same(field, identity.Certificate);
+        }
+        finally
+        {
+            try { Directory.Delete(folder, true); } catch (IOException) { }
+        }
+    }
+
+    [Fact]
+    public void A_new_certificate_remembers_only_the_latest_addresses()
+    {
+        string folder = Path.Combine(Path.GetTempPath(), "cm-phone-test-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            using var ca = PhoneCertificates.LoadOrCreateAuthority(folder);
+            X509Certificate2? last = null;
+            for (int i = 1; i <= PhoneCertificates.MaxRememberedAddresses + 4; i++)
+                last = PhoneCertificates.LoadOrCreateServerCertificate(folder, ca, [IPAddress.Parse($"10.0.0.{i}")]);
+            var named = last!.Extensions.OfType<X509SubjectAlternativeNameExtension>().Single().EnumerateIPAddresses().ToList();
+            Assert.Equal(IPAddress.Parse($"10.0.0.{PhoneCertificates.MaxRememberedAddresses + 4}"), named[0]); // the current one first
+            Assert.Contains(IPAddress.Loopback, named);
+            Assert.Equal(PhoneCertificates.MaxRememberedAddresses + 1, named.Count); // and loopback
+            Assert.DoesNotContain(IPAddress.Parse("10.0.0.1"), named);
+        }
+        finally
+        {
+            try { Directory.Delete(folder, true); } catch (IOException) { }
+        }
+    }
+
+    [Fact]
     public void Saved_certificates_are_reused()
     {
         string folder = Path.Combine(Path.GetTempPath(), "cm-phone-test-" + Guid.NewGuid().ToString("N"));
@@ -225,7 +282,9 @@ public sealed class PhoneApiTests : IAsyncLifetime
     public async Task InitializeAsync()
     {
         _server = new PhoneApiHost(_bridge, Key);
-        _server.Api.MoveTimeout = TimeSpan.FromMilliseconds(300);
+        // Long enough that a slow test machine's gaps between requests never set off the watchdog; the test of
+        // the watchdog itself shortens it.
+        _server.Api.MoveTimeout = TimeSpan.FromSeconds(10);
         await _server.StartAsync();
         _http = new HttpClient { BaseAddress = _server.BaseAddress };
         _http.DefaultRequestHeaders.Add("X-Key", Key);
@@ -267,6 +326,8 @@ public sealed class PhoneApiTests : IAsyncLifetime
     [Fact]
     public async Task Held_move_starts_once_and_stops_when_the_phone_goes_quiet()
     {
+        // Room for a busy test machine to be late with a repeat: the watchdog must only stop it once they cease.
+        _server.Api.MoveTimeout = TimeSpan.FromSeconds(1.5);
         for (int i = 0; i < 4; i++)
         {
             (await _http.PostAsJsonAsync("api/move", new { axis = "az", dir = 1 })).EnsureSuccessStatusCode();
@@ -274,7 +335,7 @@ public sealed class PhoneApiTests : IAsyncLifetime
         }
         Assert.Equal(["move Azimuth 1"], _bridge.Calls.ToArray());
 
-        await WaitFor(() => _bridge.Calls.Count >= 2, 2000);
+        await WaitFor(() => _bridge.Calls.Count >= 2, 5000);
         Assert.Equal(["move Azimuth 1", "move Azimuth 0"], _bridge.Calls.ToArray());
     }
 

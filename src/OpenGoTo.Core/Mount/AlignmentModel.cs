@@ -29,64 +29,113 @@ public sealed class AlignmentModel
     public sealed record Point(double MotorAzDeg, double MotorAltDeg, double SkyAzDeg, double SkyAltDeg, string Label, bool IsLandmark = false);
 
     private const int MaxPoints = 12;
-    private readonly List<Point> _points = [];
-    private double[,] _rotation = Identity();
 
-    public IReadOnlyList<Point> Points => _points;
-    public bool IsAligned => _points.Count > 0;
-    public double AzimuthSign { get; private set; } = 1;
-    public double AltitudeIndexDeg { get; private set; }
+    /// <summary>
+    /// Everything the model knows, never changed once made: a change makes a new one and swaps it in whole.
+    /// The tracking and limit loops read the model on their own threads while the session changes it; each
+    /// reading takes one state, so it never sees half of a change (new points with the old fit, say).
+    /// </summary>
+    private sealed record State(Point[] Points, double AzimuthSign, double AltitudeIndexDeg, double[,] Rotation, double RmsArcmin,
+        double AltCorrectionArcmin, double AzCorrectionArcmin);
+
+    private static readonly State Empty = new([], 1, 0, Identity(), 0, 0, 0);
+    private volatile State _state = Empty;
+    private readonly Lock _write = new(); // one change at a time, so none is lost
+
+    private void Change(Func<State, State> change)
+    {
+        lock (_write) _state = change(_state);
+    }
+
+    public IReadOnlyList<Point> Points => _state.Points;
+    public bool IsAligned => _state.Points.Length > 0;
+    public double AzimuthSign => _state.AzimuthSign;
+    public double AltitudeIndexDeg => _state.AltitudeIndexDeg;
     /// <summary>Tilt of the mount's azimuth axis from vertical.</summary>
-    public double TiltDeg => AcosD(_rotation[2, 2]);
-    public double RmsArcmin { get; private set; }
+    public double TiltDeg => Tilt(_state);
+    public double RmsArcmin => _state.RmsArcmin;
+
+    private static double Tilt(State s) => AcosD(s.Rotation[2, 2]);
 
     /// <summary>Sky azimuth the azimuth motor's zero position points to (on a level mount).</summary>
-    public double AzimuthZeroDeg => Normalize360(Atan2D(_rotation[1, 0], _rotation[0, 0]));
+    public double AzimuthZeroDeg
+    {
+        get { var r = _state.Rotation; return Normalize360(Atan2D(r[1, 0], r[0, 0])); }
+    }
 
     /// <summary>Compass direction the mount's azimuth axis leans towards (meaningful once <see cref="TiltDeg"/> is not zero).</summary>
-    public double TiltTowardsDeg => Normalize360(Atan2D(_rotation[1, 2], _rotation[0, 2]));
+    public double TiltTowardsDeg
+    {
+        get { var r = _state.Rotation; return Normalize360(Atan2D(r[1, 2], r[0, 2])); }
+    }
 
     /// <summary>Manual altitude correction in arcminutes; positive points the telescope higher.</summary>
-    public double AltCorrectionArcmin { get; set; }
+    public double AltCorrectionArcmin
+    {
+        get => _state.AltCorrectionArcmin;
+        set => Change(s => s with { AltCorrectionArcmin = value });
+    }
 
     /// <summary>Manual azimuth correction in arcminutes; positive turns the telescope clockwise (north to east).</summary>
-    public double AzCorrectionArcmin { get; set; }
+    public double AzCorrectionArcmin
+    {
+        get => _state.AzCorrectionArcmin;
+        set => Change(s => s with { AzCorrectionArcmin = value });
+    }
 
-    public bool HasCorrection => AltCorrectionArcmin != 0 || AzCorrectionArcmin != 0;
+    /// <summary>Sets both parts of the manual correction at once.</summary>
+    public void SetCorrection(double altArcmin, double azArcmin) =>
+        Change(s => s with { AltCorrectionArcmin = altArcmin, AzCorrectionArcmin = azArcmin });
+
+    public bool HasCorrection => HasCorrectionIn(_state);
+
+    private static bool HasCorrectionIn(State s) => s.AltCorrectionArcmin != 0 || s.AzCorrectionArcmin != 0;
 
     public string Describe()
     {
+        var s = _state;
+        var points = s.Points;
         // Stars, landmarks, or some of each.
-        string kind = _points.All(p => p.IsLandmark) ? "landmark" : _points.Any(p => p.IsLandmark) ? "point" : "star";
-        string text = (_points.Count, kind) switch
+        string kind = points.All(p => p.IsLandmark) ? "landmark" : points.Any(p => p.IsLandmark) ? "point" : "star";
+        string text = (points.Length, kind) switch
         {
             (0, _) => "Not aligned - centre a bright star and press Align on selected",
             (1, "star") => "Aligned on 1 star (assumes a level mount) - align on a 2nd star far from the first to improve",
             (1, _) => "Aligned on 1 landmark (assumes a level mount) - a 2nd landmark or a star far from the first improves it",
-            (2, "star") => $"2-star model, mount tilt {TiltDeg:0.0}° - a 3rd star adds a fit check",
-            (2, _) => $"2-{kind} model, mount tilt {TiltDeg:0.0}° - a 3rd landmark or star adds a fit check",
-            _ => $"{_points.Count}-{kind} model, tilt {TiltDeg:0.0}°, RMS {RmsArcmin:0.0}'",
+            (2, "star") => $"2-star model, mount tilt {Tilt(s):0.0}° - a 3rd star adds a fit check",
+            (2, _) => $"2-{kind} model, mount tilt {Tilt(s):0.0}° - a 3rd landmark or star adds a fit check",
+            _ => $"{points.Length}-{kind} model, tilt {Tilt(s):0.0}°, RMS {s.RmsArcmin:0.0}'",
         };
-        return HasCorrection && _points.Count > 0
-            ? $"{text}; fine-tuned by alt {AltCorrectionArcmin:+0.#;-0.#;0}', az {AzCorrectionArcmin:+0.#;-0.#;0}'"
+        return HasCorrectionIn(s) && points.Length > 0
+            ? $"{text}; fine-tuned by alt {s.AltCorrectionArcmin:+0.#;-0.#;0}', az {s.AzCorrectionArcmin:+0.#;-0.#;0}'"
             : text;
     }
 
-    public void Clear()
+    public void Clear() => Change(_ => Empty);
+
+    public void AddPoint(Point p) => Change(s => WithPoint(s, p));
+
+    /// <summary>
+    /// Adds a point unless the model would then be implausible (see <see cref="Implausibility"/>): then
+    /// it is left as it was, never in use with the wrong point even for a moment, and the reason is returned.
+    /// </summary>
+    public string? AddPointIfPlausible(Point p)
     {
-        _points.Clear();
-        AltCorrectionArcmin = AzCorrectionArcmin = 0;
-        Solve();
+        lock (_write)
+        {
+            var candidate = WithPoint(_state, p);
+            if (ImplausibilityOf(candidate) is { } why) return why;
+            _state = candidate;
+            return null;
+        }
     }
 
-    public void AddPoint(Point p)
+    private static State WithPoint(State s, Point p)
     {
         // A re-sync on (nearly) the same spot replaces the old point instead of piling up.
-        _points.RemoveAll(q => AngularSeparation(q.SkyAzDeg, q.SkyAltDeg, p.SkyAzDeg, p.SkyAltDeg) < 3.0);
-        _points.Add(p);
-        if (_points.Count > MaxPoints) _points.RemoveAt(0);
-        AltCorrectionArcmin = AzCorrectionArcmin = 0;
-        Solve();
+        var points = s.Points.Where(q => AngularSeparation(q.SkyAzDeg, q.SkyAltDeg, p.SkyAzDeg, p.SkyAltDeg) >= 3.0).Append(p).ToList();
+        if (points.Count > MaxPoints) points.RemoveAt(0);
+        return Solve([.. points], 0, 0); // the points are measured directly: the manual correction starts again
     }
 
     /// <summary>Tripod tilt beyond which an alignment is taken to include a wrong star.</summary>
@@ -100,124 +149,119 @@ public sealed class AlignmentModel
     /// A wrong star bends the model: the fit needs a tripod tilted further than any real one, or misses
     /// the points by degrees. GoTo with such a model can send the tube below the horizon.
     /// </summary>
-    public string? Implausibility()
+    public string? Implausibility() => ImplausibilityOf(_state);
+
+    private static string? ImplausibilityOf(State s)
     {
-        if (_points.Count < 2) return null;
-        if (TiltDeg > MaxPlausibleTiltDeg)
-            return $"it would mean the tripod is tilted {TiltDeg:0}°";
-        if (RmsArcmin > MaxPlausibleRmsArcmin)
-            return $"the aligned objects would then be missed by {RmsArcmin / 60:0.#}° on average";
+        if (s.Points.Length < 2) return null;
+        double tilt = Tilt(s);
+        if (tilt > MaxPlausibleTiltDeg)
+            return $"it would mean the tripod is tilted {tilt:0}°";
+        if (s.RmsArcmin > MaxPlausibleRmsArcmin)
+            return $"the aligned objects would then be missed by {s.RmsArcmin / 60:0.#}° on average";
         return null;
     }
 
     /// <summary>The points and the manual correction, to put back with <see cref="Restore"/>.</summary>
-    public (IReadOnlyList<Point> Points, double AltCorrectionArcmin, double AzCorrectionArcmin) Snapshot() =>
-        ([.. _points], AltCorrectionArcmin, AzCorrectionArcmin);
-
-    public void Restore((IReadOnlyList<Point> Points, double AltCorrectionArcmin, double AzCorrectionArcmin) snapshot)
+    public (IReadOnlyList<Point> Points, double AltCorrectionArcmin, double AzCorrectionArcmin) Snapshot()
     {
-        _points.Clear();
-        _points.AddRange(snapshot.Points);
-        Solve();
-        AltCorrectionArcmin = snapshot.AltCorrectionArcmin;
-        AzCorrectionArcmin = snapshot.AzCorrectionArcmin;
+        var s = _state;
+        return (s.Points, s.AltCorrectionArcmin, s.AzCorrectionArcmin);
     }
+
+    public void Restore((IReadOnlyList<Point> Points, double AltCorrectionArcmin, double AzCorrectionArcmin) snapshot) =>
+        Change(_ => Solve([.. snapshot.Points], snapshot.AltCorrectionArcmin, snapshot.AzCorrectionArcmin));
 
     /// <summary>Names the most recent point (the object aligned on).</summary>
-    public void LabelLastPoint(string label)
+    public void LabelLastPoint(string label) => Change(s =>
     {
-        if (_points.Count > 0) _points[^1] = _points[^1] with { Label = label };
-    }
+        if (s.Points.Length == 0) return s;
+        Point[] points = [.. s.Points];
+        points[^1] = points[^1] with { Label = label };
+        return s with { Points = points };
+    });
 
     /// <summary>How far the fitted model (without the manual correction) misses a point, in arcminutes.</summary>
     public double ErrorArcmin(Point p)
     {
-        var fitted = MotorToSky(p.MotorAzDeg, p.MotorAltDeg, withCorrection: false);
+        var fitted = MotorToSky(_state, p.MotorAzDeg, p.MotorAltDeg, withCorrection: false);
         return AngularSeparation(fitted.AzDeg, fitted.AltDeg, p.SkyAzDeg, p.SkyAltDeg) * 60;
     }
 
-    public HorizontalCoordinates MotorToSky(double motorAzDeg, double motorAltDeg) => MotorToSky(motorAzDeg, motorAltDeg, withCorrection: true);
+    public HorizontalCoordinates MotorToSky(double motorAzDeg, double motorAltDeg) => MotorToSky(_state, motorAzDeg, motorAltDeg, withCorrection: true);
 
-    private HorizontalCoordinates MotorToSky(double motorAzDeg, double motorAltDeg, bool withCorrection)
+    private static HorizontalCoordinates MotorToSky(State s, double motorAzDeg, double motorAltDeg, bool withCorrection)
     {
-        double altCorr = withCorrection ? AltCorrectionArcmin / 60 : 0, azCorr = withCorrection ? AzCorrectionArcmin / 60 : 0;
-        var u = ToVector(AzimuthSign * motorAzDeg, motorAltDeg + AltitudeIndexDeg - altCorr);
-        var v = Multiply(RotationZ(-azCorr), Multiply(_rotation, u, transpose: false), transpose: false);
+        double altCorr = withCorrection ? s.AltCorrectionArcmin / 60 : 0, azCorr = withCorrection ? s.AzCorrectionArcmin / 60 : 0;
+        var u = ToVector(s.AzimuthSign * motorAzDeg, motorAltDeg + s.AltitudeIndexDeg - altCorr);
+        var v = Multiply(RotationZ(-azCorr), Multiply(s.Rotation, u, transpose: false), transpose: false);
         var (az, alt) = ToAngles(v);
         return new HorizontalCoordinates(alt, az);
     }
 
     public (double MotorAzDeg, double MotorAltDeg) SkyToMotor(HorizontalCoordinates sky)
     {
-        var v = Multiply(RotationZ(AzCorrectionArcmin / 60), ToVector(sky.AzDeg, sky.AltDeg), transpose: false);
-        var u = Multiply(_rotation, v, transpose: true);
+        var s = _state;
+        var v = Multiply(RotationZ(s.AzCorrectionArcmin / 60), ToVector(sky.AzDeg, sky.AltDeg), transpose: false);
+        var u = Multiply(s.Rotation, v, transpose: true);
         var (az, alt) = ToAngles(u);
-        return (Normalize360(AzimuthSign * az), alt - AltitudeIndexDeg + AltCorrectionArcmin / 60);
+        return (Normalize360(s.AzimuthSign * az), alt - s.AltitudeIndexDeg + s.AltCorrectionArcmin / 60);
     }
 
     // --- fitting ------------------------------------------------------------------------
 
-    private void Solve()
+    private static State Solve(Point[] points, double altCorrectionArcmin, double azCorrectionArcmin)
     {
-        RmsArcmin = 0;
-        switch (_points.Count)
+        switch (points.Length)
         {
             case 0:
-                AzimuthSign = 1;
-                AltitudeIndexDeg = 0;
-                _rotation = Identity();
-                return;
+                return Empty with { AltCorrectionArcmin = altCorrectionArcmin, AzCorrectionArcmin = azCorrectionArcmin };
             case 1:
-                var p = _points[0];
-                AzimuthSign = 1;
-                AltitudeIndexDeg = p.SkyAltDeg - p.MotorAltDeg;
-                _rotation = RotationZ(p.SkyAzDeg - p.MotorAzDeg);
-                return;
+                var p = points[0];
+                return new State(points, 1, p.SkyAltDeg - p.MotorAltDeg, RotationZ(p.SkyAzDeg - p.MotorAzDeg), 0,
+                    altCorrectionArcmin, azCorrectionArcmin);
         }
 
         // The azimuth direction can only be told apart from a mirror image with 3+ points.
-        double[] signs = _points.Count >= 3 ? [1, -1] : [1];
+        double[] signs = points.Length >= 3 ? [1, -1] : [1];
         (double rms, double sign, double index, double[,] rot) best = (double.MaxValue, 1, 0, Identity());
         foreach (double sign in signs)
         {
-            var fit = FitForSign(sign);
+            var fit = FitForSign(points, sign);
             if (fit.rms < best.rms) best = (fit.rms, sign, fit.index, fit.rot);
         }
-        AzimuthSign = best.sign;
-        AltitudeIndexDeg = best.index;
-        _rotation = best.rot;
-        RmsArcmin = best.rms * 60;
+        return new State(points, best.sign, best.index, best.rot, best.rms * 60, altCorrectionArcmin, azCorrectionArcmin);
     }
 
-    private (double rms, double index, double[,] rot) FitForSign(double sign)
+    private static (double rms, double index, double[,] rot) FitForSign(Point[] points, double sign)
     {
         // Search the altitude index around the level-mount estimate, then refine (golden section).
-        double guess = _points[0].SkyAltDeg - _points[0].MotorAltDeg;
+        double guess = points[0].SkyAltDeg - points[0].MotorAltDeg;
         double bestIdx = guess, bestRms = double.MaxValue;
         for (double idx = guess - 30; idx <= guess + 30; idx += 0.5)
         {
-            double r = Residual(sign, idx, out _);
+            double r = Residual(points, sign, idx, out _);
             if (r < bestRms) { bestRms = r; bestIdx = idx; }
         }
         double a = bestIdx - 0.5, b = bestIdx + 0.5;
         double g = (Math.Sqrt(5) - 1) / 2;
         double c = b - g * (b - a), d = a + g * (b - a);
-        double fc = Residual(sign, c, out _), fd = Residual(sign, d, out _);
+        double fc = Residual(points, sign, c, out _), fd = Residual(points, sign, d, out _);
         for (int i = 0; i < 60 && b - a > 1e-7; i++)
         {
-            if (fc < fd) { b = d; d = c; fd = fc; c = b - g * (b - a); fc = Residual(sign, c, out _); }
-            else { a = c; c = d; fc = fd; d = a + g * (b - a); fd = Residual(sign, d, out _); }
+            if (fc < fd) { b = d; d = c; fd = fc; c = b - g * (b - a); fc = Residual(points, sign, c, out _); }
+            else { a = c; c = d; fc = fd; d = a + g * (b - a); fd = Residual(points, sign, d, out _); }
         }
         double index = (a + b) / 2;
-        double rms = Residual(sign, index, out var rot);
+        double rms = Residual(points, sign, index, out var rot);
         return (rms, index, rot);
     }
 
     /// <summary>RMS angular error (degrees) of the best rotation for a given sign and altitude index.</summary>
-    private double Residual(double sign, double index, out double[,] rotation)
+    private static double Residual(Point[] points, double sign, double index, out double[,] rotation)
     {
-        var from = _points.Select(p => ToVector(sign * p.MotorAzDeg, p.MotorAltDeg + index)).ToArray();
-        var to = _points.Select(p => ToVector(p.SkyAzDeg, p.SkyAltDeg)).ToArray();
+        var from = points.Select(p => ToVector(sign * p.MotorAzDeg, p.MotorAltDeg + index)).ToArray();
+        var to = points.Select(p => ToVector(p.SkyAzDeg, p.SkyAltDeg)).ToArray();
         rotation = BestRotation(from, to);
         double sum = 0;
         for (int i = 0; i < from.Length; i++)

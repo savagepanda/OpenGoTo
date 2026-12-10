@@ -7,6 +7,18 @@ namespace OpenGoTo.Server;
 /// <summary>What the whole server shares: its data folder, settings, certificate authority and addresses.</summary>
 public sealed record ServerContext(string DataFolder, ServerConfig Config, X509Certificate2 Authority, IReadOnlyList<IPAddress> Addresses)
 {
+    private volatile IReadOnlyList<IPAddress> _addresses = Addresses;
+
+    /// <summary>
+    /// The addresses a phone can reach this computer at, most likely first. They change when the computer
+    /// moves to another network (see <see cref="OpenGoTo.Core.Phone.PhoneServerIdentity"/>).
+    /// </summary>
+    public IReadOnlyList<IPAddress> Addresses
+    {
+        get => _addresses;
+        set => _addresses = value;
+    }
+
     /// <summary>IPv6 addresses go in brackets in a URL.</summary>
     public static string HostText(IPAddress a) => a.AddressFamily == AddressFamily.InterNetworkV6 ? $"[{a}]" : a.ToString();
 
