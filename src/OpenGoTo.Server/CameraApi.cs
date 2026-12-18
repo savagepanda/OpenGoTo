@@ -161,6 +161,6 @@ public static class CameraApi
             s.PlanetClipSec, s.PlanetKeepPercent, s.PlanetSaveClip, s.PlanetClipBytes, s.CorrectDispersion,
             s.PlanetSeq, s.PlanetJpeg is not null, s.PlanetSummary,
             s.SharpenAmount, s.SharpenFine, s.SharpenMedium, s.SharpenCoarse, s.SelectedPlanet?.ToString(),
-            s.DaytimeExposureMs is { } dms ? Math.Round(dms, 3) : null, s.DaytimeGain);
+            s.DaytimeExposureMs is { } dms ? Math.Round(dms, 3) : null, s.DaytimeGain, s.FocusScore, s.FocusBest);
     }
 }

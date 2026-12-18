@@ -354,6 +354,7 @@ public partial class TelescopeSession
         }
         _liveDisc = null;
         IsVideoConnected = false;
+        ResetFocus();
         IsRecording = false;
         RecordingStats = null;
         VideoDescription = "";
@@ -391,7 +392,7 @@ public partial class TelescopeSession
 
     private async Task VideoLoopAsync(IVideoSource source, int run, CancellationToken ct)
     {
-        long frames = 0, lastMeasure = 0;
+        long frames = 0, lastMeasure = 0, lastFocus = 0;
         int windowFrames = 0;
         long windowStart = Environment.TickCount64;
         PlanetLook? look = null;
@@ -431,6 +432,32 @@ public partial class TelescopeSession
                     }
                     else if (frames % LookEvery == 1) look = FramePictures.Look(frame);
                     _liveDisc = look?.Disc;
+
+                    // The focus meter, a few times a second, off the loop (not while recording: that needs the time).
+                    long tf = Environment.TickCount64;
+                    if (tf - lastFocus >= 300 && Volatile.Read(ref _recording) is null && Interlocked.CompareExchange(ref _focusMeasuring, 1, 0) == 0)
+                    {
+                        lastFocus = tf;
+                        VideoFrame copy;
+                        lock (_liveGate) copy = CopyOf(frame);
+                        _ = Task.Run(() =>
+                        {
+                            try
+                            {
+                                var score = Focus.Measure(copy);
+                                PostForVideo(run, () => ShowFocus(score));
+                            }
+                            catch (Exception e) when (e is not OutOfMemoryException)
+                            {
+                                _ = e;
+                            }
+                            finally
+                            {
+                                copy.Dispose();
+                                Interlocked.Exchange(ref _focusMeasuring, 0);
+                            }
+                        });
+                    }
                 }
                 catch (Exception e) when (e is not OutOfMemoryException and not OperationCanceledException)
                 {
@@ -471,6 +498,30 @@ public partial class TelescopeSession
 
     // Set while a measurement waits for the session thread, so they don't pile up.
     private int _dayAdjusting;
+
+    // Set while the focus meter works on a frame.
+    private int _focusMeasuring;
+
+    /// <summary>How sharp the middle of the live picture is (higher is sharper; null before the first reading).</summary>
+    [ObservableProperty] private double? _focusScore;
+
+    /// <summary>The highest <see cref="FocusScore"/> since the video started, the mode changed or Reset.</summary>
+    [ObservableProperty] private double? _focusBest;
+
+    private void ShowFocus(double? score)
+    {
+        if (!IsVideoConnected) return;
+        FocusScore = score;
+        if (score is { } s && (FocusBest is not { } best || s > best)) FocusBest = s;
+    }
+
+    /// <summary>Forgets the best focus reading, e.g. after turning to something else.</summary>
+    [RelayCommand]
+    private void ResetFocus()
+    {
+        FocusScore = null;
+        FocusBest = null;
+    }
 
     /// <summary>Daytime: sets the exposure and gain from the frame's brightness, and keeps its colour balance.</summary>
     private void AdjustDaytime(FrameLevels levels, Camera.Video.VideoFormat format)

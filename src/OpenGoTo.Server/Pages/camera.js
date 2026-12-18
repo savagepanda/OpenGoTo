@@ -239,6 +239,23 @@ const cameraPage = (() => {
     $("vidWarn").hidden = !warnings.length;
     setText("vidWarn", warnings.join(" "));
 
+    // The focus meter: the bar against the best so far (the line); green when back at the best.
+    const focusOn = v.connected && !v.recording;
+    $("vidFocusRow").hidden = !focusOn;
+    if (focusOn) {
+      const f = v.focus, best = v.focusBest;
+      const scale = Math.max(best || 0, f || 0, 0.5) * 1.25;
+      $("vidFocusBar").style.width = f != null ? `${Math.min(100, f / scale * 100)}%` : "0";
+      $("vidFocusBar").classList.toggle("peak", f != null && best != null && f >= best * 0.95);
+      $("vidFocusBest").hidden = best == null;
+      if (best != null) $("vidFocusBest").style.left = `calc(${best / scale * 100}% - 1px)`;
+      setText("vidFocusText", f == null ? "–" : `${f.toFixed(1)} · best ${best.toFixed(1)}`);
+    }
+    const noDetail = focusOn && v.focusBest != null && v.focusBest < 1;
+    $("vidFocusHint").hidden = !noDetail;
+    setText("vidFocusHint", noDetail ? "No detail in the picture: it is far out of focus. Aim at something far away with clear edges, "
+      + "then turn the focuser steadily in whole turns, one way and then the other, until shapes appear." : "");
+
     // Daytime: the picture to keep.
     $("daySave").disabled = !v.connected;
     $("dayDownload").classList.toggle("disabled", !v.connected);
@@ -370,6 +387,7 @@ const cameraPage = (() => {
   $("camModePlanets").onclick = () => setValues({ cameraMode: "Planets" });
   $("camModeDay").onclick = () => setValues({ cameraMode: "Daytime" });
   $("daySave").onclick = () => command("savePicture");
+  $("vidFocusReset").onclick = () => command("resetFocus");
   $("vidZoom").onclick = () => { zoom = !zoom; render(); };
   $("vidFull").onclick = fullScreen("vidView");
   $("vidRecord").onclick = () => command("recordPlanet");

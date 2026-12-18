@@ -383,6 +383,7 @@ public partial class TelescopeSession
             // Planets and Daytime share the video: only the exposure and gain change hands.
             CancelRecordingWith("The camera went to Daytime: the recording was stopped.");
             _liveDisc = null;
+            ResetFocus();
             ApplyVideoControls();
             return;
         }

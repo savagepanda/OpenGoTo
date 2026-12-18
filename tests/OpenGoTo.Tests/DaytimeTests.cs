@@ -143,6 +143,12 @@ public class DaytimeSessionTests
             Assert.Equal(whole.W / 2, zoomed.W);
             Assert.Equal(0xD8, session.DaytimePictureJpeg()![1]);
 
+            // The focus meter reads the live picture, and keeps the best.
+            await WaitFor(context, () => session.FocusScore is not null, 10, "a focus reading");
+            Assert.True(await context.InvokeAsync(() => session.FocusBest >= session.FocusScore));
+            await context.InvokeAsync(() => { session.ResetFocusCommand.Execute(null); return true; });
+            Assert.Null(await context.InvokeAsync(() => session.FocusBest));
+
             // Planets: the same video, no reconnecting; recording is refused in Daytime only.
             await context.InvokeAsync(() => session.CameraMode = CameraMode.Planets);
             Assert.True(await context.InvokeAsync(() => session.IsVideoConnected && session.IsCameraOn));
@@ -184,5 +190,56 @@ public class DaytimeSessionTests
         {
             await context.InvokeAsync(session.ShutdownAsync);
         }
+    }
+}
+
+public class FocusTests
+{
+    private static float[] Checks(int w, int h, float dark, float light)
+    {
+        var g = new float[w * h];
+        for (int y = 0; y < h; y++)
+            for (int x = 0; x < w; x++)
+                g[y * w + x] = (x / 20 + y / 20) % 2 == 0 ? dark : light;
+        return g;
+    }
+
+    private static float[] Blur(float[] g, int w, int h, int r)
+    {
+        var o = new float[g.Length];
+        for (int y = 0; y < h; y++)
+            for (int x = 0; x < w; x++)
+            {
+                double s = 0;
+                int n = 0;
+                for (int dy = -r; dy <= r; dy++)
+                    for (int dx = -r; dx <= r; dx++)
+                    {
+                        s += g[Math.Clamp(y + dy, 0, h - 1) * w + Math.Clamp(x + dx, 0, w - 1)];
+                        n++;
+                    }
+                o[y * w + x] = (float)(s / n);
+            }
+        return o;
+    }
+
+    [Fact]
+    public void A_sharper_picture_scores_higher_whatever_its_brightness()
+    {
+        const int w = 200, h = 120;
+        var sharp = Checks(w, h, 40, 120);
+        double s = Focus.Score(sharp, w, h)!.Value;
+        double soft = Focus.Score(Blur(sharp, w, h, 3), w, h)!.Value;
+        double softer = Focus.Score(Blur(sharp, w, h, 8), w, h)!.Value;
+        Assert.True(s > soft && soft > softer, $"{s} > {soft} > {softer}");
+
+        // Twice the exposure: the same score.
+        Assert.Equal(s, Focus.Score(Checks(w, h, 80, 240), w, h)!.Value, 1);
+
+        // No detail at all: below the "far out of focus" mark.
+        Assert.True(Focus.Score(Enumerable.Repeat(100f, w * h).ToArray(), w, h) < Focus.NoDetail);
+        // Too dark or too small to tell.
+        Assert.Null(Focus.Score(new float[w * h], w, h));
+        Assert.Null(Focus.Score(new float[10 * 10], 10, 10));
     }
 }

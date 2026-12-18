@@ -106,7 +106,9 @@ public sealed record DeskVideo(
     int PlanetSeq, bool HasPlanet, string PlanetSummary,
     double SharpenAmount, double SharpenFine, double SharpenMedium, double SharpenCoarse, string? Planet,
     // Daytime: the exposure and gain it set by itself.
-    double? DayExposureMs, int? DayGain);
+    double? DayExposureMs, int? DayGain,
+    // The focus meter: how sharp the middle of the picture is now, and the best since it was reset.
+    double? Focus, double? FocusBest);
 
 /// <summary>A video mode the camera offers: its key (for the setting) and how it reads.</summary>
 public sealed record DeskVideoMode(string Key, string Text);

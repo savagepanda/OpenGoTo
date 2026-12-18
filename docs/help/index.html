@@ -334,7 +334,7 @@
   <ul>
     <li>No focal reducer: planets want all the focal length. An 8-inch f/10 with a 2 µm-pixel camera gives about 0.2″ per pixel, about right.</li>
     <li>Let the telescope cool outside for 30-60 minutes, and check the collimation on a star. Image the planet when it is highest.</li>
-    <li>Focus with <b>Zoom</b> on: it shows the planet at the camera's full resolution.</li>
+    <li>Focus with <b>Zoom</b> on: it shows the planet at the camera's full resolution. The <b>Focus</b> meter under the picture helps: turn for the longest bar (it is green back at the best so far).</li>
     <li><b>Exposure</b>: 5-15 ms, short enough to freeze the blur. Then raise the <b>Gain</b> until <b>Peak</b> reads 60-80%. A brighter picture with more gain is noisier per frame, but stacking takes the noise out; a blurred frame can't be fixed.</li>
     <li>The status line shows the frame rate the camera reaches. If it is well under the mode's, the exposure is longer than a frame lasts, or the USB link or the computer can't keep up: try a smaller mode.</li>
   </ul>
@@ -351,13 +351,14 @@
   <p><b>Save PNG</b> keeps the picture on the server (in the telescope's folder, under planets) as a 16-bit PNG, with the SER clip beside it; <b>Download</b> saves it from the browser.</p>
 </article>
 
-<article id="daytime" data-keywords="daytime day camera boats sailboats ships birds wildlife landscape terrestrial spotting scope live view auto exposure white balance picture jpeg save download zoom">
+<article id="daytime" data-keywords="daytime day camera boats sailboats ships birds wildlife landscape terrestrial spotting scope live view auto exposure white balance picture jpeg save download zoom focus focusing focuser sharp blurry blank grey">
   <h2>Daytime (camera)</h2>
   <p class="summary">Use the telescope and camera as a long lens in daylight: boats on the water, birds, a far hillside. The brightness and colour set themselves.</p>
   <p>Open <b>Camera</b> in the header, press <b>Connect camera</b> and choose <b>Daytime</b>. The live view settles in a second or two: OpenGoTo sets the exposure and gain by itself, a few times a second, keeping the exposure to 40 ms or less (so things that move stay sharp) and raising the gain only after that. The status line shows what it chose. Your Planets exposure and gain are left as they were.</p>
   <ul>
     <li>A raw camera (such as a ZWO ASI) gets its colours balanced and its picture brightened the way an ordinary camera's would be; in Planets the picture stays raw, so the planet's brightness reads true.</li>
     <li><b>Zoom</b> shows the middle of the picture at twice the size. For more, choose a smaller <b>Mode</b>: it is cut from the middle of the sensor.</li>
+    <li><b>Focus</b>: the meter under the picture says how sharp its middle is. Turn the focuser for the longest bar; the line marks the best so far, and the bar turns green when you are back at it. Press <b>Reset</b> after turning to something else. The camera seldom focuses where an eyepiece does, even in the same diagonal: the first time, aim at something far away with clear edges and turn the focuser steadily in whole turns, one way and then the other, until shapes appear.</li>
     <li><b>Save picture</b> keeps the picture as a JPEG on the server (in the telescope's folder, under camera-pictures); <b>Download</b> saves it from the browser.</li>
     <li>To aim at something on the ground, use the phone's <b>Point</b> and <b>GoTo here</b>, or the arrow buttons. <b>Never point the telescope at or near the Sun without a proper solar filter</b>: it can destroy the camera, and your eye at the eyepiece.</li>
   </ul>

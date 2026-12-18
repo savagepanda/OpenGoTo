@@ -249,6 +249,7 @@ public static class DeskApi
         ["cancelRecording"] = (s, _) => s.CancelRecordingCommand,
         ["savePlanet"] = (s, _) => s.SavePlanetCommand,
         ["savePicture"] = (s, _) => s.SavePictureCommand,
+        ["resetFocus"] = (s, _) => s.ResetFocusCommand,
     };
 
     private static readonly HashSet<string> NudgeDirections = ["Up", "Down", "Left", "Right"];

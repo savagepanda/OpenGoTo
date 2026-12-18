@@ -216,6 +216,12 @@ p.err { color: #ff8a80; }
 .cam-other[open] > summary { margin-bottom: 8px; }
 .cam-connect { margin-top: 0; }
 .cam-modes { margin: 12px 0 8px; padding-top: 10px; border-top: 1px solid var(--line); }
+.focus-row { flex-wrap: nowrap; margin: 4px 0; }
+.focus-meter { position: relative; flex: 1; min-width: 80px; height: 10px; background: #0d141d; border: 1px solid var(--line2); border-radius: 5px; overflow: hidden; }
+#vidFocusBar { position: absolute; left: 0; top: 0; bottom: 0; width: 0; background: var(--accent); transition: width .2s; }
+#vidFocusBar.peak { background: var(--good); }
+#vidFocusBest { position: absolute; top: 0; bottom: 0; width: 2px; background: var(--text); }
+.focus-row #vidFocusText { min-width: 92px; }
 .cam-modes button.on { background: #24364d; border-color: #4a6a94; }
 .cam-zoom { position: absolute; left: 6px; top: 6px; padding: 2px 8px; opacity: .75; }
 .cam-zoom.on { opacity: 1; background: #24364d; }

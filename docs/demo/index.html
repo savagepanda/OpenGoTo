@@ -286,6 +286,13 @@
             </div>
             <p id="vidStatus" class="small mono"></p>
             <p id="vidWarn" class="small warn" hidden></p>
+            <div id="vidFocusRow" class="row focus-row" hidden>
+              <span class="muted small">Focus</span>
+              <div class="focus-meter" title="How sharp the middle of the picture is: turn the focuser for the longest bar. The line marks the best so far."><div id="vidFocusBar"></div><div id="vidFocusBest"></div></div>
+              <span id="vidFocusText" class="small mono"></span>
+              <button id="vidFocusReset" title="Forget the best reading, e.g. after turning to something else">Reset</button>
+            </div>
+            <p id="vidFocusHint" class="small warn" hidden></p>
             <div class="row vid-day">
               <button id="daySave" class="primary" title="Save the picture as a JPEG on the server">Save picture</button>
               <a id="dayDownload" class="button" download title="Download the picture as a JPEG">Download</a>
