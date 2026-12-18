@@ -435,6 +435,7 @@ public partial class TelescopeSession : ObservableObject
         TelescopePosition = null;
         IsSlewing = false;
         AlignmentInfo = "";
+        MountBattery = null;
         IsFollowing = false;
         FollowText = "";
         FollowTargetId = null;
@@ -502,6 +503,8 @@ public partial class TelescopeSession : ObservableObject
     [ObservableProperty] private string _mountAz = "-";
     [ObservableProperty] private string _mountState = "-";
     [ObservableProperty] private string _alignmentInfo = "";
+    /// <summary>The mount's own battery, when it reports one (the Evolution); null otherwise.</summary>
+    [ObservableProperty] private MountBattery? _mountBattery;
     [ObservableProperty] private bool _isTracking;
     /// <summary>Where the telescope is pointing (for the sky and 3D views); null when not connected.</summary>
     [ObservableProperty] private HorizontalCoordinates? _telescopePosition;
@@ -554,6 +557,7 @@ public partial class TelescopeSession : ObservableObject
             TelescopePosition = s.Horizontal;
             IsSlewing = s.IsSlewing;
             AlignmentInfo = s.AlignmentInfo;
+            MountBattery = s.Battery;
             _suppressTrackingSet = true;
             IsTracking = s.IsTracking || (s.IsSlewing && IsTracking);
             _suppressTrackingSet = false;

@@ -48,6 +48,9 @@ public sealed class AuxSimulator : IAsyncDisposable
     /// <summary>How a GoTo gets to its target (it isn't known which the real controllers do).</summary>
     public AuxGotoPath GotoPath { get; set; } = AuxGotoPath.Shortest;
 
+    /// <summary>What the battery controller reports; null for a mount without one (it then doesn't answer).</summary>
+    public MountBattery? Battery { get; set; } = new(9.93, BatteryLevel.High, Charging: false);
+
     /// <summary>The longest turn any GoTo has asked of a motor (degrees), to catch a GoTo that goes the long way round.</summary>
     public double LongestGotoDeg { get; private set; }
 
@@ -187,6 +190,10 @@ public sealed class AuxSimulator : IAsyncDisposable
 
     private AuxPacket? Handle(AuxPacket p)
     {
+        if (p.Destination == AuxDevice.Battery)
+            return p.Command == AuxCommand.BatteryGetVoltage && Battery is { } battery
+                ? new AuxPacket(p.Destination, p.Source, p.Command, battery.ToAux())
+                : null;
         int axis = p.Destination switch { AuxDevice.AzmMotor => 0, AuxDevice.AltMotor => 1, _ => -1 };
         if (axis < 0) return null;
         byte[] data = [];

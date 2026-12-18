@@ -128,7 +128,8 @@ public static class DeskApi
                 s.IsFollowing, s.FollowText, s.FollowTargetId, s.FollowUnsupportedReason,
                 s.TelescopeRate?.AltDegPerSec, s.TelescopeRate?.AzDegPerSec,
                 // Only while moving: otherwise an age that grows by itself would make every state look new.
-                s.TelescopeRate is null ? 0 : (int)Math.Clamp(Environment.TickCount64 - s.PositionReadTick, 0, 60_000)),
+                s.TelescopeRate is null ? 0 : (int)Math.Clamp(Environment.TickCount64 - s.PositionReadTick, 0, 60_000),
+                s.MountBattery?.Text, s.MountBattery?.Percent, s.MountBattery?.Level.ToString(), s.MountBattery?.Details),
             new DeskConnection(
                 s.SelectedConnection.Kind.ToString(),
                 s.ConnectionOptions.Select(o => new DeskConnectionOption(o.Kind.ToString(), o.Label, o.Help, o.UsesNetwork, o.UsesSerial,

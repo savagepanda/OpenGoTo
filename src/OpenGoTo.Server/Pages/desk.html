@@ -55,6 +55,11 @@
         <span><span class="muted">State</span> <b id="tState" class="mono state">-</b></span>
         <label class="check"><input id="tracking" type="checkbox"> Tracking</label>
       </div>
+      <div id="tBatteryRow" class="row" hidden>
+        <span class="muted">Battery</span>
+        <span id="tBatteryGauge" class="battery" aria-hidden="true"><span id="tBatteryFill"></span></span>
+        <b id="tBattery" class="mono"></b>
+      </div>
       <p id="tAlign" class="muted small"></p>
       <div class="row between" title="The eyepiece in the telescope: the sky view draws its field round where the telescope points. Suggested follows the eyepiece suggested for what is selected.">
         <label for="tEyepiece" class="muted">Eyepiece</label>

@@ -12,6 +12,8 @@ public static class AuxDevice
     public const byte App = 0x20;
     public const byte Gps = 0xb0;
     public const byte WiFi = 0xb5;
+    /// <summary>The Evolution's battery power controller.</summary>
+    public const byte Battery = 0xb6;
 }
 
 /// <summary>Motor-controller command codes.</summary>
@@ -27,6 +29,12 @@ public static class AuxCommand
     public const byte MovePos = 0x24;
     public const byte MoveNeg = 0x25;
     public const byte GetVersion = 0xfe;
+
+    /// <summary>
+    /// To <see cref="AuxDevice.Battery"/>: charging, level and voltage (<see cref="MountBattery.FromAux"/>).
+    /// Not documented by Celestron; the layout is from community decoding of the bus.
+    /// </summary>
+    public const byte BatteryGetVoltage = 0x10;
 }
 
 /// <summary>

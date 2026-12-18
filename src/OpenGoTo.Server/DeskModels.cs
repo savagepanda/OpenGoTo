@@ -31,7 +31,9 @@ public sealed record DeskTelescope(
     bool IsAux, bool Equatorial, string PadUp, string PadDown, string PadLeft, string PadRight,
     bool Following, string FollowText, string? FollowTargetId, string? FollowUnsupported,
     // While the arrow buttons move it: its speed across the sky (°/s) and how old AltDeg/AzDeg are (ms), so the view can keep up.
-    double? AltRate, double? AzRate, int PositionAgeMs);
+    double? AltRate, double? AzRate, int PositionAgeMs,
+    // The mount's battery, when it reports one: "72%" (or "Charging", "High"), the estimate for a gauge, the mount's own level (Low/Medium/High) and a line with all of it.
+    string? Battery, int? BatteryPercent, string? BatteryLevel, string? BatteryDetails);
 
 public sealed record DeskConnectionOption(string Kind, string Label, string Help, bool UsesNetwork, bool UsesSerial, bool UsesAscomDriver, bool UsesAlpaca, bool Available);
 

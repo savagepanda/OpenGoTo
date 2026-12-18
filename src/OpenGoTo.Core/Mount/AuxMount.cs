@@ -60,6 +60,14 @@ public sealed class AuxMount : IMount
     private string _versions = "";
     private TargetFollower? _follower;
     private volatile bool _following;
+    /// <summary>The battery controller answered when connecting (only the Evolution has one).</summary>
+    private bool _hasBattery;
+    private volatile MountBattery? _battery;
+    private long _batteryReadTick;
+    /// <summary>The battery changes slowly: it is read this often, between position readings.</summary>
+    private static readonly TimeSpan BatteryReadInterval = TimeSpan.FromSeconds(30);
+    /// <summary>Short and asked once, so a mount without a battery controller holds up the bus only briefly.</summary>
+    private static readonly TimeSpan BatteryReplyTimeout = TimeSpan.FromMilliseconds(600);
 
     public AuxMount(ITransport transport, Func<ObserverLocation> site, Func<DateTime>? clock = null)
     {
@@ -113,6 +121,8 @@ public sealed class AuxMount : IMount
                                   "and nothing else (e.g. the SkyPortal app) is connected to it.");
         }
 
+        _hasBattery = await ReadBatteryAsync(ct).ConfigureAwait(false);
+
         IsConnected = true;
         _trackingLoop = Task.Run(() => TrackingLoopAsync(_lifetime.Token));
         _limitLoop = Task.Run(() => LimitLoopAsync(_lifetime.Token));
@@ -129,7 +139,33 @@ public sealed class AuxMount : IMount
         var eq = Transforms.ToEquatorial(hz, _site(), utc);
         bool slewing = IsGotoInProgress || _axisRates[0] != 0 || _axisRates[1] != 0;
         bool tracking = _trackingEnabled && _track is not null && !slewing;
-        return new MountStatus(eq, hz, slewing, tracking, Alignment.IsAligned, Alignment.Describe(), ArrowRate(motorAz, motorAlt, hz));
+        long lastRead = Interlocked.Read(ref _batteryReadTick), now = Environment.TickCount64;
+        // Claimed first, so two status readings at once don't both ask.
+        if (_hasBattery && now - lastRead >= BatteryReadInterval.TotalMilliseconds
+            && Interlocked.CompareExchange(ref _batteryReadTick, now, lastRead) == lastRead)
+            await ReadBatteryAsync(ct).ConfigureAwait(false);
+        return new MountStatus(eq, hz, slewing, tracking, Alignment.IsAligned, Alignment.Describe(), ArrowRate(motorAz, motorAlt, hz), _battery);
+    }
+
+    /// <summary>
+    /// Asks the battery controller for its state, once. Returns whether it answered; when it doesn't,
+    /// the last reading stays (a missed reply now and then is no reason to hide the battery).
+    /// </summary>
+    private async Task<bool> ReadBatteryAsync(CancellationToken ct)
+    {
+        Interlocked.Exchange(ref _batteryReadTick, Environment.TickCount64);
+        try
+        {
+            var reply = await RequestCoreAsync(AuxDevice.Battery, AuxCommand.BatteryGetVoltage, [], false, null, ct,
+                attempts: 1, timeout: BatteryReplyTimeout).ConfigureAwait(false);
+            if (MountBattery.FromAux(reply!.Data) is not { } battery) return false;
+            _battery = battery;
+            return true;
+        }
+        catch (TimeoutException)
+        {
+            return false;
+        }
     }
 
     /// <summary>
@@ -771,7 +807,8 @@ public sealed class AuxMount : IMount
     /// (moving and stopping) go ahead of the others waiting. With <paramref name="onlyIf"/>, that is
     /// asked once the connection is free, and if it says no, nothing is sent and the result is null.
     /// </summary>
-    private async Task<AuxPacket?> RequestCoreAsync(byte device, byte command, byte[] data, bool urgent, Func<bool>? onlyIf, CancellationToken ct)
+    private async Task<AuxPacket?> RequestCoreAsync(byte device, byte command, byte[] data, bool urgent, Func<bool>? onlyIf, CancellationToken ct,
+        int attempts = 3, TimeSpan? timeout = null)
     {
         await _requestGate.WaitAsync(urgent, ct).ConfigureAwait(false);
         try
@@ -784,9 +821,9 @@ public sealed class AuxMount : IMount
                 await _transport.WriteAsync(new AuxPacket(AuxDevice.App, device, command, data).Encode(), ct).ConfigureAwait(false);
                 try
                 {
-                    return await tcs.Task.WaitAsync(ReplyTimeout, ct).ConfigureAwait(false);
+                    return await tcs.Task.WaitAsync(timeout ?? ReplyTimeout, ct).ConfigureAwait(false);
                 }
-                catch (TimeoutException) when (attempt < 3)
+                catch (TimeoutException) when (attempt < attempts)
                 {
                     // retry
                 }

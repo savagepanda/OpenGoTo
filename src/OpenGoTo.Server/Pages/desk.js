@@ -90,6 +90,7 @@ function render() {
   setText("tRa", t.ra); setText("tDec", t.dec); setText("tAlt", t.alt); setText("tAz", t.az);
   setText("tState", t.state);
   setText("tAlign", t.connected ? t.alignmentInfo : "");
+  renderBattery(t);
   renderEyepiece(S.field);
   $("followBox").hidden = !t.following;
   setText("followText", t.followText);
@@ -171,6 +172,22 @@ function render() {
 
 // The eyepiece in use: "Suggested" (follows the suggestion for what is selected) or one of the eyepieces.
 let eyepieceOptions = "";
+// The mount's own battery (the Evolution reports one): the estimated charge left, or its level while charging.
+function renderBattery(t) {
+  const shown = t.connected && !!t.battery;
+  $("tBatteryRow").hidden = !shown;
+  if (!shown) return;
+  const levelFill = { High: 100, Medium: 55, Low: 15 }[t.batteryLevel] ?? 0;
+  const pct = t.batteryPercent ?? levelFill;
+  const charging = t.battery === "Charging";
+  const tone = charging ? "" : (t.batteryPercent ?? 100) <= 20 || t.batteryLevel === "Low" ? "bad" : (t.batteryPercent ?? 100) <= 40 ? "warn" : "";
+  setText("tBattery", t.battery);
+  $("tBattery").className = "mono " + tone;
+  $("tBatteryGauge").className = "battery " + (charging ? "charging" : tone);
+  $("tBatteryFill").style.width = `${Math.max(pct, 4)}%`;
+  $("tBatteryRow").title = t.batteryDetails || "";
+}
+
 function renderEyepiece(f) {
   if (!f) return; // an older server or the demo's recording
   const sel = $("tEyepiece");
