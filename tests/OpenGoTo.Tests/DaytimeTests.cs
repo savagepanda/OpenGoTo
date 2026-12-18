@@ -143,6 +143,12 @@ public class DaytimeSessionTests
             Assert.Equal(whole.W / 2, zoomed.W);
             Assert.Equal(0xD8, session.DaytimePictureJpeg()![1]);
 
+            // Turned a quarter: the live picture stands on its side.
+            await context.InvokeAsync(() => session.VideoRotation = 90);
+            var turned = OpenGoTo.Core.Imaging.JpegDecoder.ReadSize(session.LiveJpeg(false).Jpeg!);
+            Assert.Equal((whole.H, whole.W), (turned.W, turned.H));
+            await context.InvokeAsync(() => session.VideoRotation = 0);
+
             // The focus meter reads the live picture, and keeps the best.
             await WaitFor(context, () => session.FocusScore is not null, 10, "a focus reading");
             Assert.True(await context.InvokeAsync(() => session.FocusBest >= session.FocusScore));
@@ -242,4 +248,33 @@ public class FocusTests
         Assert.Null(Focus.Score(new float[w * h], w, h));
         Assert.Null(Focus.Score(new float[10 * 10], 10, 10));
     }
+}
+
+public class PictureTurnTests
+{
+    // A 3×2 picture, one channel: 1 2 3 / 4 5 6.
+    private static BytePicture Small() => new([1, 2, 3, 4, 5, 6], 3, 2, 1);
+
+    [Theory]
+    [InlineData(0, false, 3, 2, new byte[] { 1, 2, 3, 4, 5, 6 })]
+    [InlineData(90, false, 2, 3, new byte[] { 4, 1, 5, 2, 6, 3 })]
+    [InlineData(180, false, 3, 2, new byte[] { 6, 5, 4, 3, 2, 1 })]
+    [InlineData(270, false, 2, 3, new byte[] { 3, 6, 2, 5, 1, 4 })]
+    [InlineData(0, true, 3, 2, new byte[] { 3, 2, 1, 6, 5, 4 })]
+    [InlineData(180, true, 3, 2, new byte[] { 4, 5, 6, 1, 2, 3 })]
+    public void The_picture_turns_clockwise_and_mirrors(int degrees, bool mirror, int w, int h, byte[] expected)
+    {
+        var p = new PictureTurn(degrees, mirror).Apply(Small());
+        Assert.Equal((w, h), (p.W, p.H));
+        Assert.Equal(expected, p.Pixels);
+    }
+
+    [Theory]
+    [InlineData(0, 0)]
+    [InlineData(95, 90)]
+    [InlineData(360, 0)]
+    [InlineData(-90, 270)]
+    [InlineData(450, 90)]
+    public void Any_angle_is_taken_to_the_nearest_quarter_turn(int given, int expected) =>
+        Assert.Equal(expected, PictureTurn.Normalize(given));
 }

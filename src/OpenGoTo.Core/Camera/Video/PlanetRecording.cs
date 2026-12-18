@@ -31,10 +31,10 @@ public static class FramePictures
     };
 
     /// <summary>The frame (or a box of it) as a JPEG: an MJPG frame as it came, when whole.</summary>
-    public static byte[] Jpeg(VideoFrame f, PixelRect? rect = null, int quality = 80)
+    public static byte[] Jpeg(VideoFrame f, PixelRect? rect = null, int quality = 80, PictureTurn turn = default)
     {
-        if (f.Format == VideoFormat.Mjpg && rect is null) return f.ToArray();
-        var pic = Region(f, rect);
+        if (f.Format == VideoFormat.Mjpg && rect is null && turn.IsNone) return f.ToArray();
+        var pic = turn.Apply(Region(f, rect));
         return JpegEncoder.Encode(pic.Pixels, pic.W, pic.H, pic.Channels, quality);
     }
 

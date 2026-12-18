@@ -99,7 +99,7 @@ public sealed record DeskCamera(
 public sealed record DeskVideo(
     bool Supported, bool Connected, string Description, string State, string Error, string Device, string? ModeNow,
     IReadOnlyList<DeskVideoMode> Modes, double ExposureMs, int Gain, double? ExposureMinMs, double? ExposureMaxMs,
-    int? GainMin, int? GainMax, int? GainDefault, double PixelSizeUm,
+    int? GainMin, int? GainMax, int? GainDefault, double PixelSizeUm, int Rotation, bool Mirror,
     double Fps, double? ModeFps, long Dropped, double? PeakPercent, double? DiscPx, double? ArcsecPerPx, string ScaleWarning,
     bool Recording, double Progress, int Graded, int Kept, int Skipped, int? CropSize,
     int ClipSec, double KeepPercent, bool SaveClip, long? ClipBytes, bool CorrectDispersion,

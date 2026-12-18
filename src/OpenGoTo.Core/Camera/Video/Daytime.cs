@@ -136,10 +136,10 @@ public static class Daytime
     }
 
     /// <summary>The frame (or a box of it) as a daytime JPEG.</summary>
-    public static byte[] Jpeg(VideoFrame f, PixelRect? rect, FrameLevels levels, int quality = 80)
+    public static byte[] Jpeg(VideoFrame f, PixelRect? rect, FrameLevels levels, int quality = 80, PictureTurn turn = default)
     {
-        if (!f.Format.IsRaw()) return FramePictures.Jpeg(f, rect, quality);
-        var pic = Picture(f, rect, levels.Black, levels.RedGain, levels.BlueGain);
+        if (!f.Format.IsRaw()) return FramePictures.Jpeg(f, rect, quality, turn);
+        var pic = turn.Apply(Picture(f, rect, levels.Black, levels.RedGain, levels.BlueGain));
         return JpegEncoder.Encode(pic.Pixels, pic.W, pic.H, pic.Channels, quality);
     }
 

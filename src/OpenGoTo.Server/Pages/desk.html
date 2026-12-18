@@ -241,109 +241,123 @@
             <button id="camModeDeep" title="Live stacking: galaxies, nebulae and clusters, from frames of seconds each">Deep sky</button>
             <button id="camModePlanets" title="Planetary video: record a minute of video and stack the sharpest frames">Planets</button>
             <button id="camModeDay" title="Daytime viewing (boats, birds, a far hillside): live video with the brightness and colour set by themselves">Daytime</button>
+            <span class="grow"></span>
+            <button id="camWide" title="Spread the camera over the sky view: the settings beside the picture, no scrolling">⇤ Expand</button>
           </div>
-          <div id="camDeep">
-          <div id="camView" class="cam-view">
-            <img id="camImg" alt="The live stack">
-            <p id="camEmpty" class="muted small">No picture yet. Connect the camera and press Start.</p>
-            <button id="camFull" class="cam-full" title="Full screen">⛶</button>
+          <div id="camDeep" class="cam-layout">
+            <div class="cam-main">
+              <div id="camView" class="cam-view">
+                <img id="camImg" alt="The live stack">
+                <p id="camEmpty" class="muted small">No picture yet. Connect the camera and press Start.</p>
+                <button id="camFull" class="cam-full" title="Full screen">⛶</button>
+              </div>
+              <p id="camStatus" class="small mono"></p>
+              <p id="camProblem" class="small warn" hidden></p>
+              <div class="row">
+                <button id="camStart" class="primary" title="Take frames one after another and stack them">Start</button>
+                <button id="camPause" title="Stop taking frames; the stack is kept">Pause</button>
+                <button id="camReset" title="Throw the stack away and start a new one">Reset</button>
+                <button id="camSave" title="Save the stack as FITS on the server, for Siril and the like">Save FITS</button>
+                <a id="camDownload" class="button" download title="Download the stack as FITS">Download</a>
+                <button id="camDarks" title="Cover the telescope and take dark frames for these settings">Take darks</button>
+              </div>
+            </div>
+            <div class="cam-side">
+              <h3>Exposure</h3>
+              <div class="form">
+                <label for="camExposure">Exposure</label><input id="camExposure" type="number" min="0.001" step="0.5"><span id="camExposureNote" class="muted small">seconds per frame; 4-15 s on an alt-az mount</span>
+                <label for="camGain">Gain</label><input id="camGain" type="number" step="1"><span id="camGainNote" class="muted small">blank for the camera's own</span>
+                <label for="camBin">Bin</label><select id="camBin"></select><span class="muted small">pick one near a third of the seeing, e.g. 0.7-1″/px</span>
+              </div>
+              <label class="check"><input id="camReject" type="checkbox"> Leave satellites, planes and cosmic rays out</label>
+              <label class="check"><input id="camResetOnSlew" type="checkbox"> Start a new stack after a GoTo</label>
+              <h3>Picture</h3>
+              <label class="check"><input id="camGradient" type="checkbox"> Remove light-pollution glow</label>
+              <div class="form">
+                <label for="camBright">Brightness</label><input id="camBright" type="range" min="0.02" max="0.6" step="0.01"><span></span>
+                <label for="camBlack">Black point</label><input id="camBlack" type="range" min="0" max="10" step="0.1"><span class="muted small">higher hides more of the faint background</span>
+                <label for="camSat">Colour</label><input id="camSat" type="range" min="0" max="3" step="0.05"><span></span>
+              </div>
+              <h3>Field</h3>
+              <p id="camLayout" class="muted small"></p>
+              <div class="form">
+                <label for="camReducer">Reducer</label><input id="camReducer" type="number" min="0.2" max="3" step="0.01"><span class="muted small">0.63 for the usual SCT reducer, 1 for none</span>
+                <label for="camPixel" class="cam-pixel">Pixel size</label><input id="camPixel" type="number" min="0" max="30" step="0.01" class="cam-pixel"><span id="camPixelNote" class="muted small cam-pixel">µm; only if the driver's is wrong or missing</span>
+              </div>
+            </div>
           </div>
-          <p id="camStatus" class="small mono"></p>
-          <p id="camProblem" class="small warn" hidden></p>
-          <div class="row">
-            <button id="camStart" class="primary" title="Take frames one after another and stack them">Start</button>
-            <button id="camPause" title="Stop taking frames; the stack is kept">Pause</button>
-            <button id="camReset" title="Throw the stack away and start a new one">Reset</button>
-            <button id="camSave" title="Save the stack as FITS on the server, for Siril and the like">Save FITS</button>
-            <a id="camDownload" class="button" download title="Download the stack as FITS">Download</a>
-            <button id="camDarks" title="Cover the telescope and take dark frames for these settings">Take darks</button>
-          </div>
-          <h3>Exposure</h3>
-          <div class="form">
-            <label for="camExposure">Exposure</label><input id="camExposure" type="number" min="0.001" step="0.5"><span id="camExposureNote" class="muted small">seconds per frame; 4-15 s on an alt-az mount</span>
-            <label for="camGain">Gain</label><input id="camGain" type="number" step="1"><span id="camGainNote" class="muted small">blank for the camera's own</span>
-            <label for="camBin">Bin</label><select id="camBin"></select><span class="muted small">pick one near a third of the seeing, e.g. 0.7-1″/px</span>
-          </div>
-          <label class="check"><input id="camReject" type="checkbox"> Leave satellites, planes and cosmic rays out</label>
-          <label class="check"><input id="camResetOnSlew" type="checkbox"> Start a new stack after a GoTo</label>
-          <h3>Picture</h3>
-          <label class="check"><input id="camGradient" type="checkbox"> Remove light-pollution glow</label>
-          <div class="form">
-            <label for="camBright">Brightness</label><input id="camBright" type="range" min="0.02" max="0.6" step="0.01"><span></span>
-            <label for="camBlack">Black point</label><input id="camBlack" type="range" min="0" max="10" step="0.1"><span class="muted small">higher hides more of the faint background</span>
-            <label for="camSat">Colour</label><input id="camSat" type="range" min="0" max="3" step="0.05"><span></span>
-          </div>
-          <h3>Field</h3>
-          <p id="camLayout" class="muted small"></p>
-          <div class="form">
-            <label for="camReducer">Reducer</label><input id="camReducer" type="number" min="0.2" max="3" step="0.01"><span class="muted small">0.63 for the usual SCT reducer, 1 for none</span>
-            <label for="camPixel" class="cam-pixel">Pixel size</label><input id="camPixel" type="number" min="0" max="30" step="0.01" class="cam-pixel"><span id="camPixelNote" class="muted small cam-pixel">µm; only if the driver's is wrong or missing</span>
-          </div>
-          </div>
-          <div id="camPlanets" hidden>
-            <div id="vidView" class="cam-view">
-              <img id="vidImg" alt="The camera's live view" hidden>
-              <p id="vidEmpty" class="muted small">Connect the camera above.</p>
-              <button id="vidZoom" class="cam-zoom" title="Show just the planet, at the camera's full resolution">Zoom</button>
-              <button id="vidFull" class="cam-full" title="Full screen">⛶</button>
+          <div id="camPlanets" class="cam-layout" hidden>
+            <div class="cam-main">
+              <div id="vidView" class="cam-view">
+                <img id="vidImg" alt="The camera's live view" hidden>
+                <p id="vidEmpty" class="muted small">Connect the camera above.</p>
+                <button id="vidZoom" class="cam-zoom" title="Show just the planet, at the camera's full resolution">Zoom</button>
+                <button id="vidTurn" class="cam-turn" title="Turn the picture a quarter turn clockwise (when the camera sits crooked in the focuser)">⟳ Turn</button>
+                <button id="vidFull" class="cam-full" title="Full screen">⛶</button>
+              </div>
+              <p id="vidStatus" class="small mono"></p>
+              <p id="vidWarn" class="small warn" hidden></p>
+              <div id="vidFocusRow" class="row focus-row" hidden>
+                <span class="muted small">Focus</span>
+                <div class="focus-meter" title="How sharp the middle of the picture is: turn the focuser for the longest bar. The line marks the best so far."><div id="vidFocusBar"></div><div id="vidFocusBest"></div></div>
+                <span id="vidFocusText" class="small mono"></span>
+                <button id="vidFocusReset" title="Forget the best reading, e.g. after turning to something else">Reset</button>
+              </div>
+              <p id="vidFocusHint" class="small warn" hidden></p>
+              <div class="row vid-day">
+                <button id="daySave" class="primary" title="Save the picture as a JPEG on the server">Save picture</button>
+                <a id="dayDownload" class="button" download title="Download the picture as a JPEG">Download</a>
+              </div>
+              <div class="vid-planet">
+                <div class="row">
+                  <button id="vidRecord" class="primary" title="Record a clip, keep its sharpest frames and stack them">Record</button>
+                  <button id="vidCancel" title="Stop the recording without stacking">Stop recording</button>
+                  <progress id="vidProgress" max="1" value="0" hidden></progress>
+                </div>
+                <h3>Result</h3>
+                <div id="planetView" class="cam-view">
+                  <img id="planetImg" alt="The stacked planet" hidden>
+                  <p id="planetEmpty" class="muted small">Record the planet to see the stacked picture here.</p>
+                </div>
+                <p id="planetSummary" class="small muted"></p>
+                <div class="row">
+                  <button id="planetSave" title="Save the picture as a 16-bit PNG on the server">Save PNG</button>
+                  <a id="planetDownload" class="button" download title="Download the picture as a 16-bit PNG">Download</a>
+                </div>
+              </div>
             </div>
-            <p id="vidStatus" class="small mono"></p>
-            <p id="vidWarn" class="small warn" hidden></p>
-            <div id="vidFocusRow" class="row focus-row" hidden>
-              <span class="muted small">Focus</span>
-              <div class="focus-meter" title="How sharp the middle of the picture is: turn the focuser for the longest bar. The line marks the best so far."><div id="vidFocusBar"></div><div id="vidFocusBest"></div></div>
-              <span id="vidFocusText" class="small mono"></span>
-              <button id="vidFocusReset" title="Forget the best reading, e.g. after turning to something else">Reset</button>
+            <div class="cam-side">
+              <h3>Video</h3>
+              <div class="form">
+                <label for="vidExposure">Exposure</label><input id="vidExposure" type="number" min="0.05" step="1"><span id="vidExposureNote" class="muted small">ms; 5-15 for planets</span>
+                <label for="vidGain">Gain</label><input id="vidGain" type="number" step="1"><span id="vidGainNote" class="muted small">raise it until Peak reads 60-80%</span>
+                <label for="vidMode">Mode</label><select id="vidMode"></select><span id="vidModeNote" class="muted small"></span>
+                <label for="vidRotate">Picture</label><select id="vidRotate"><option value="0">As the camera sends it</option><option value="90">Turned 90° clockwise</option><option value="180">Upside down (180°)</option><option value="270">Turned 90° anticlockwise</option></select><label class="check small"><input id="vidMirror" type="checkbox"> Mirror left to right <span class="muted">(a diagonal mirrors the view)</span></label>
+                <label for="vidPixel" class="vid-planet-row">Pixel size</label><input id="vidPixel" type="number" min="0" max="30" step="0.01" class="vid-planet-row"><span class="muted small vid-planet-row">µm, for the scale check; look up the sensor</span>
+              </div>
+              <p id="vidDesc" class="muted small"></p>
+              <p id="vidError" class="small err" hidden></p>
+              <div class="vid-planet">
+                <h3>Recording</h3>
+                <div class="form">
+                  <label for="vidClip">Length</label>
+                  <select id="vidClip">
+                    <option value="30">30 s</option><option value="60">60 s</option><option value="90">90 s</option>
+                    <option value="120">2 min</option><option value="180">3 min</option>
+                  </select><span class="muted small">Jupiter 60-90 s on a C8 (it turns fast); Saturn and Mars up to 3 min</span>
+                  <label for="vidKeep">Keep</label><input id="vidKeep" type="number" min="1" max="100" step="1"><span class="muted small">% of the frames, the sharpest; 10-25 in fair seeing, 5 in good</span>
+                </div>
+                <label class="check"><input id="vidSaveClip" type="checkbox"> Also save the recording as SER, for AutoStakkert <span id="vidClipSize" class="muted small"></span></label>
+                <label class="check"><input id="vidDispersion" type="checkbox"> Line up the colours (a planet low in the sky has coloured edges)</label>
+                <h3>Sharpen the result</h3>
+                <div class="form">
+                  <label for="shAmount">Sharpen</label><input id="shAmount" type="range" min="0" max="2" step="0.05"><span></span>
+                  <label for="shFine">Fine detail</label><input id="shFine" type="range" min="0" max="2" step="0.05"><span class="muted small">turn down if the picture looks grainy</span>
+                  <label for="shMedium">Medium</label><input id="shMedium" type="range" min="0" max="2" step="0.05"><span></span>
+                  <label for="shCoarse">Coarse</label><input id="shCoarse" type="range" min="0" max="2" step="0.05"><span></span>
+                </div>
+              </div>
             </div>
-            <p id="vidFocusHint" class="small warn" hidden></p>
-            <div class="row vid-day">
-              <button id="daySave" class="primary" title="Save the picture as a JPEG on the server">Save picture</button>
-              <a id="dayDownload" class="button" download title="Download the picture as a JPEG">Download</a>
-            </div>
-            <div class="vid-planet">
-            <div class="row">
-              <button id="vidRecord" class="primary" title="Record a clip, keep its sharpest frames and stack them">Record</button>
-              <button id="vidCancel" title="Stop the recording without stacking">Stop recording</button>
-              <progress id="vidProgress" max="1" value="0" hidden></progress>
-            </div>
-            <div class="form">
-              <label for="vidClip">Length</label>
-              <select id="vidClip">
-                <option value="30">30 s</option><option value="60">60 s</option><option value="90">90 s</option>
-                <option value="120">2 min</option><option value="180">3 min</option>
-              </select><span class="muted small">Jupiter 60-90 s on a C8 (it turns fast); Saturn and Mars up to 3 min</span>
-              <label for="vidKeep">Keep</label><input id="vidKeep" type="number" min="1" max="100" step="1"><span class="muted small">% of the frames, the sharpest; 10-25 in fair seeing, 5 in good</span>
-            </div>
-            <label class="check"><input id="vidSaveClip" type="checkbox"> Also save the recording as SER, for AutoStakkert <span id="vidClipSize" class="muted small"></span></label>
-            <label class="check"><input id="vidDispersion" type="checkbox"> Line up the colours (a planet low in the sky has coloured edges)</label>
-
-            <h3>Result</h3>
-            <div id="planetView" class="cam-view">
-              <img id="planetImg" alt="The stacked planet" hidden>
-              <p id="planetEmpty" class="muted small">Record the planet to see the stacked picture here.</p>
-            </div>
-            <p id="planetSummary" class="small muted"></p>
-            <div class="form">
-              <label for="shAmount">Sharpen</label><input id="shAmount" type="range" min="0" max="2" step="0.05"><span></span>
-              <label for="shFine">Fine detail</label><input id="shFine" type="range" min="0" max="2" step="0.05"><span class="muted small">turn down if the picture looks grainy</span>
-              <label for="shMedium">Medium</label><input id="shMedium" type="range" min="0" max="2" step="0.05"><span></span>
-              <label for="shCoarse">Coarse</label><input id="shCoarse" type="range" min="0" max="2" step="0.05"><span></span>
-            </div>
-            <div class="row">
-              <button id="planetSave" title="Save the picture as a 16-bit PNG on the server">Save PNG</button>
-              <a id="planetDownload" class="button" download title="Download the picture as a 16-bit PNG">Download</a>
-            </div>
-            </div>
-
-            <h3>Video</h3>
-            <div class="form">
-              <label for="vidMode">Mode</label><select id="vidMode"></select><span id="vidModeNote" class="muted small"></span>
-              <label for="vidExposure">Exposure</label><input id="vidExposure" type="number" min="0.05" step="1"><span id="vidExposureNote" class="muted small">ms; 5-15 for planets</span>
-              <label for="vidGain">Gain</label><input id="vidGain" type="number" step="1"><span id="vidGainNote" class="muted small">raise it until Peak reads 60-80%</span>
-              <label for="vidPixel" class="vid-planet-row">Pixel size</label><input id="vidPixel" type="number" min="0" max="30" step="0.01" class="vid-planet-row"><span class="muted small vid-planet-row">µm, for the scale check; look up the sensor</span>
-            </div>
-            <p id="vidDesc" class="muted small"></p>
-            <p id="vidError" class="small err" hidden></p>
           </div>
         </div>
       </div>

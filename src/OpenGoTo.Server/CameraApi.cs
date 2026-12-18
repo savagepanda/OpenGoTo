@@ -155,7 +155,7 @@ public static class CameraApi
             s.VideoModes.Select(m => new DeskVideoMode(m.Key, m.Text)).ToList(), s.VideoExposureMs, s.VideoGain,
             c is { HasExposure: true } ? Math.Round(c.ExposureMinMs, 3) : null, c is { HasExposure: true } ? Math.Round(c.ExposureMaxMs, 1) : null,
             c is { HasGain: true } ? c.GainMin : null, c is { HasGain: true } ? c.GainMax : null, c is { HasGain: true } ? c.GainDefault : null,
-            s.VideoPixelSizeUm,
+            s.VideoPixelSizeUm, s.VideoRotation, s.VideoMirror,
             v.Fps, mode?.Fps, v.Dropped, v.PeakPercent, v.DiscPx, v.ArcsecPerPx, v.ScaleWarning,
             s.IsRecording, Math.Round(rec?.Progress ?? 0, 3), rec?.Graded ?? 0, rec?.Kept ?? 0, rec?.Skipped ?? 0, rec?.CropSize,
             s.PlanetClipSec, s.PlanetKeepPercent, s.PlanetSaveClip, s.PlanetClipBytes, s.CorrectDispersion,

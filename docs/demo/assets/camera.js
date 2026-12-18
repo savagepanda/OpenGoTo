@@ -299,6 +299,9 @@ const cameraPage = (() => {
     if (mk !== videoModeKey && document.activeElement !== $("vidMode")) { videoModeKey = mk; fillSelect($("vidMode"), modes, v.modeNow || ""); }
     else setVal($("vidMode"), v.modeNow || "");
     $("vidMode").disabled = !v.connected || v.recording;
+    setVal($("vidRotate"), String(v.rotation));
+    setCheck($("vidMirror"), v.mirror);
+    $("vidTurn").disabled = !v.connected;
     setText("vidModeNote", !v.connected ? "" : day ? "a smaller size cut from the middle magnifies more"
       : "the largest size the camera sends at 30 fps or more is usually best");
     $("vidExposure").disabled = day;
@@ -339,7 +342,23 @@ const cameraPage = (() => {
     finally { finding = false; render(); }
   }
 
+  // Expanded: the drawer covers the sky view (not the telescope panel), the settings beside the picture.
+  // Remembered; it applies only while the Camera page is open.
+  let wide = localStorage.getItem("cmCameraWide") === "1";
+  function layout() {
+    const on = wide && isOpen(), d = $("drawer");
+    const changed = d.classList.contains("wide") !== on;
+    d.classList.toggle("wide", on);
+    d.style.left = on ? ($("left").classList.contains("collapsed") ? 0 : $("left").offsetWidth) + "px" : "";
+    $("camWide").classList.toggle("on", on);
+    setText("camWide", on ? "⇥ Collapse" : "⇤ Expand");
+    $("camWide").title = on ? "Back to the narrow panel beside the sky view" : "Spread the camera over the sky view: the settings beside the picture, no scrolling";
+    if (changed) sky.resize();
+  }
+  $("camWide").onclick = () => { wide = !wide; localStorage.setItem("cmCameraWide", wide ? "1" : "0"); layout(); };
+
   function load() {
+    layout();
     shownSeq = -1;
     planetShown = -1;
     render();
@@ -388,6 +407,9 @@ const cameraPage = (() => {
   $("camModeDay").onclick = () => setValues({ cameraMode: "Daytime" });
   $("daySave").onclick = () => command("savePicture");
   $("vidFocusReset").onclick = () => command("resetFocus");
+  $("vidTurn").onclick = () => { const v = S.camera && S.camera.video; if (v) setValues({ videoRotation: (v.rotation + 90) % 360 }); };
+  onSet("vidRotate", "videoRotation", el => +el.value);
+  onSet("vidMirror", "videoMirror", el => el.checked);
   $("vidZoom").onclick = () => { zoom = !zoom; render(); };
   $("vidFull").onclick = fullScreen("vidView");
   $("vidRecord").onclick = () => command("recordPlanet");
@@ -414,5 +436,5 @@ const cameraPage = (() => {
     if (a) setValues({ cameraHost: a.host, cameraPort: a.port, cameraDevice: a.device });
   };
 
-  return { render, load };
+  return { render, load, layout };
 })();

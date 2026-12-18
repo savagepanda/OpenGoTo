@@ -489,6 +489,7 @@ function setLeftCollapsed(c) {
   $("left").classList.toggle("collapsed", c);
   $("leftShow").hidden = !c;
   localStorage.setItem("cmLeftCollapsed", c ? "1" : "");
+  if (typeof cameraPage !== "undefined") cameraPage.layout();
   sky.resize();
 }
 $("leftToggle").onclick = () => setLeftCollapsed(true);
@@ -515,6 +516,7 @@ function showPage(name) {
        camera: () => typeof cameraPage !== "undefined" && cameraPage.load(),
        weather: () => loadWeather(false), settings: () => renderSettings(true), log: loadLog })[name]();
   }
+  if (typeof cameraPage !== "undefined") cameraPage.layout();
   document.querySelectorAll("#bar .page-btn").forEach(b => b.classList.toggle("on", b.dataset.page === openPage));
   sky.resize();
 }

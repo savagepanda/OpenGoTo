@@ -165,6 +165,28 @@ public partial class TelescopeSession
         }
     }
 
+    /// <summary>How the live picture (and a saved Daytime picture) is turned: 0, 90, 180 or 270° clockwise.</summary>
+    public int VideoRotation
+    {
+        get => _settings.VideoRotation;
+        set { if (SetCameraSetting(PictureTurn.Normalize(value), _settings.VideoRotation, x => _settings.VideoRotation = x)) ForgetLivePicture(); }
+    }
+
+    /// <summary>Whether the live picture is mirrored left to right (a diagonal mirrors the view).</summary>
+    public bool VideoMirror
+    {
+        get => _settings.VideoMirror;
+        set { if (SetCameraSetting(value, _settings.VideoMirror, x => _settings.VideoMirror = x)) ForgetLivePicture(); }
+    }
+
+    private PictureTurn Turn => new(_settings.VideoRotation, _settings.VideoMirror);
+
+    /// <summary>The next live picture is made afresh (it is turned differently now).</summary>
+    private void ForgetLivePicture()
+    {
+        lock (_liveGate) _liveCache = null;
+    }
+
     public double VideoPixelSizeUm
     {
         get => _settings.VideoPixelSizeUm;
@@ -620,7 +642,8 @@ public partial class TelescopeSession
                 rect = PixelRect.Around(d.X, d.Y, size).ClampTo(copy.W, copy.H);
             }
             byte[] jpeg;
-            try { jpeg = day ? Daytime.Jpeg(copy, rect, _dayLevels) : FramePictures.Jpeg(copy, rect); }
+            var turn = Turn;
+            try { jpeg = day ? Daytime.Jpeg(copy, rect, _dayLevels, turn: turn) : FramePictures.Jpeg(copy, rect, turn: turn); }
             catch (Exception e) when (e is InvalidDataException or IndexOutOfRangeException or ArgumentException) { return (0, null); }
             lock (_liveGate) _liveCache = (copy.Seq, crop, day, jpeg);
             return (copy.Seq, jpeg);
@@ -644,7 +667,7 @@ public partial class TelescopeSession
             if (_liveFrame is not { } f) return null;
             copy = CopyOf(f);
         }
-        using (copy) return Daytime.Jpeg(copy, null, _dayLevels, quality: 92);
+        using (copy) return Daytime.Jpeg(copy, null, _dayLevels, quality: 92, turn: Turn);
     }
 
     /// <summary>A file name for a daytime picture, e.g. "Camera 2026-12-18 143207.jpg".</summary>

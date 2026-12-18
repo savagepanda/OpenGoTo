@@ -267,6 +267,12 @@ public sealed class AppSettings
     /// <summary>The video camera's pixel size (µm), for the scale check; 0 when not known.</summary>
     public double VideoPixelSizeUm { get; set; }
 
+    /// <summary>How the video picture is turned for the eye: 0, 90, 180 or 270° clockwise.</summary>
+    public int VideoRotation { get; set; }
+
+    /// <summary>Whether the video picture is mirrored left to right (before turning).</summary>
+    public bool VideoMirror { get; set; }
+
     /// <summary>How long a planet recording runs (s).</summary>
     public int PlanetClipSec { get; set; } = 60;
 

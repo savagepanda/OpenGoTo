@@ -231,9 +231,22 @@ p.err { color: #ff8a80; }
 #vidFocusBar.peak { background: var(--good); }
 #vidFocusBest { position: absolute; top: 0; bottom: 0; width: 2px; background: var(--text); }
 .focus-row #vidFocusText { min-width: 92px; }
+/* Camera, expanded: the drawer spreads over the sky view, the settings in a column on the left and the
+   picture beside them, staying in view while the settings scroll. */
+#drawer.wide { position: absolute; top: 0; bottom: 0; right: 0; width: auto !important; max-width: none; z-index: 30; }
+#drawer.wide #drawerGrip { display: none; }
+#drawer.wide .cam-layout { display: grid; grid-template-columns: minmax(260px, min(36%, 440px)) minmax(0, 1fr); gap: 18px; align-items: start; }
+#drawer.wide .cam-side { grid-column: 1; grid-row: 1; min-width: 0; }
+#drawer.wide .cam-side .form { grid-template-columns: auto minmax(80px, 150px) minmax(0, 1fr); }
+#drawer.wide .cam-side > h3:first-child { margin-top: 0; }
+#drawer.wide .cam-main { grid-column: 2; grid-row: 1; position: sticky; top: 0; min-width: 0; }
+#drawer.wide .cam-main .cam-view img { max-height: calc(100vh - 330px); width: auto; margin: 0 auto; }
+#drawer.wide #planetView img { max-height: 32vh; }
+#camWide.on { background: #24364d; border-color: var(--accent); }
 .cam-modes button.on { background: #24364d; border-color: #4a6a94; }
 .cam-zoom { position: absolute; left: 6px; top: 6px; padding: 2px 8px; opacity: .75; }
 .cam-zoom.on { opacity: 1; background: #24364d; }
+.cam-turn { position: absolute; left: 70px; top: 6px; padding: 2px 8px; opacity: .75; }
 #vidProgress { flex: 1; min-width: 120px; }
 
 html.night body { filter: grayscale(1) brightness(.62) contrast(1.1); }
