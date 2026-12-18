@@ -1,0 +1,188 @@
+using System.Buffers;
+using OpenGoTo.Core.Camera.Video;
+using OpenGoTo.Core.Imaging;
+using OpenGoTo.Core.Session;
+
+namespace OpenGoTo.Tests;
+
+public class DaytimeTests
+{
+    private static readonly VideoControls Asi = new(0.032, 2000, true, 0, 600, 0, true);
+
+    private static FrameLevels Levels(double mean, double clipped = 0) => new(mean, clipped, 0, 1, 1);
+
+    [Fact]
+    public void A_dark_picture_lengthens_the_exposure_up_to_the_cap_then_raises_the_gain()
+    {
+        // Far too dark: the exposure goes up, but no further than the cap (so boats don't smear).
+        Assert.Equal((Daytime.ExposureCapMs, 0), Daytime.NextExposure(Levels(0.02), 0.18, 10, 0, Asi));
+        // At the cap: the gain goes up instead.
+        var next = Daytime.NextExposure(Levels(0.06), 0.18, Daytime.ExposureCapMs, 0, Asi);
+        Assert.NotNull(next);
+        Assert.Equal(Daytime.ExposureCapMs, next.Value.ExposureMs);
+        Assert.InRange(next.Value.Gain, 1, 600);
+        // Gain all the way up: longer still, but not past 100 ms, so the live view keeps moving.
+        Assert.Equal((Daytime.LongestMs, 600), Daytime.NextExposure(Levels(0.01), 0.18, 60, 600, Asi));
+        Assert.Null(Daytime.NextExposure(Levels(0.01), 0.18, Daytime.LongestMs, 600, Asi));
+        // Near enough: left alone, so the picture doesn't flicker.
+        Assert.Null(Daytime.NextExposure(Levels(0.19), 0.18, 10, 50, Asi));
+    }
+
+    [Fact]
+    public void A_bright_picture_lowers_the_gain_first_then_shortens_the_exposure()
+    {
+        var next = Daytime.NextExposure(Levels(0.5, clipped: 0.3), 0.18, 10, 200, Asi);
+        Assert.NotNull(next);
+        Assert.Equal(10, next.Value.ExposureMs);
+        Assert.True(next.Value.Gain < 200);
+
+        next = Daytime.NextExposure(Levels(0.7, clipped: 0.3), 0.18, 10, 0, Asi);
+        Assert.NotNull(next);
+        Assert.True(next.Value.ExposureMs < 10);
+        Assert.Equal(0, next.Value.Gain);
+
+        // As short as it goes and still too bright: nothing more to do.
+        Assert.Null(Daytime.NextExposure(Levels(0.9, clipped: 0.5), 0.18, 0.032, 0, Asi));
+    }
+
+    [Fact]
+    public void A_camera_with_no_controls_is_left_alone()
+    {
+        var none = new VideoControls(0, 0, false, 0, 0, 0, false);
+        Assert.Null(Daytime.NextExposure(Levels(0.02), 0.45, 33, 0, none));
+    }
+
+    [Fact]
+    public void A_picture_the_camera_made_aims_brighter_than_a_raw_one()
+    {
+        Assert.Equal(0.18, Daytime.TargetFor(VideoFormat.Rggb8));
+        Assert.Equal(0.18, Daytime.TargetFor(VideoFormat.Mono8));
+        Assert.Equal(0.45, Daytime.TargetFor(VideoFormat.Mjpg));
+    }
+
+    private static VideoFrame Bayer(int w, int h, byte r, byte g, byte b)
+    {
+        var px = ArrayPool<byte>.Shared.Rent(w * h);
+        for (int y = 0; y < h; y++)
+            for (int x = 0; x < w; x++)
+                px[y * w + x] = (y % 2, x % 2) switch { (0, 0) => r, (1, 1) => b, _ => g };
+        return new VideoFrame(px, w * h, VideoFormat.Rggb8, w, h, 1, DateTime.UtcNow);
+    }
+
+    [Fact]
+    public void The_colour_balance_makes_a_grey_scene_grey()
+    {
+        using var frame = Bayer(64, 48, r: 50, g: 100, b: 200);
+        var (red, blue) = Daytime.GreyWorld(frame.Data, frame.W, frame.H, BayerPattern.RGGB);
+        Assert.Equal(2, red, 2);
+        Assert.Equal(0.5, blue, 2);
+
+        var levels = Daytime.Measure(frame);
+        double k = levels.Black * 255;
+        Assert.Equal((100 - k) / (50 - k), levels.RedGain, 2);
+        Assert.Equal((100 - k) / (200 - k), levels.BlueGain, 2);
+
+        // Balanced and gamma encoded: grey, and brighter than the linear value.
+        var pic = Daytime.Picture(frame, null, 0, red, blue);
+        int mid = (pic.H / 2 * pic.W + pic.W / 2) * 3;
+        byte pr = pic.Pixels[mid], pg = pic.Pixels[mid + 1], pb = pic.Pixels[mid + 2];
+        Assert.InRange(Math.Abs(pr - pg), 0, 3);
+        Assert.InRange(Math.Abs(pb - pg), 0, 3);
+        Assert.True(pg > 150, $"green {pg}");
+    }
+}
+
+[Collection(VideoCollection.Name)]
+public class DaytimeSessionTests
+{
+    private static AppSettings TestSettings() => new()
+    {
+        ReadOnly = true,
+        FolderPath = Path.Combine(Path.GetTempPath(), "opengoto-tests"),
+        WeatherEnabled = false,
+        LocationConfirmed = true,
+        LatitudeDeg = 45,
+        LongitudeDeg = -75,
+        CameraConnection = CameraKind.Simulator,
+        CameraMode = CameraMode.Daytime,
+        VideoExposureMs = 5,
+        TelescopeFocalLengthMm = 2032,
+    };
+
+    private static async Task WaitFor(SessionContext context, Func<bool> condition, int seconds, string what)
+    {
+        var until = DateTime.UtcNow.AddSeconds(seconds);
+        while (!await context.InvokeAsync(condition))
+        {
+            if (DateTime.UtcNow > until) throw new TimeoutException($"Waited {seconds} s for {what}.");
+            await Task.Delay(50);
+        }
+    }
+
+    [Fact]
+    public async Task One_connection_serves_every_mode_and_daytime_sets_its_own_exposure()
+    {
+        using var context = new SessionContext();
+        var settings = TestSettings();
+        var session = await context.InvokeAsync(() => new TelescopeSession(settings, new FixedAnswerPrompt(true)));
+        try
+        {
+            await context.InvokeAsync(() => session.ConnectCameraCommand.ExecuteAsync(null));
+            Assert.True(await context.InvokeAsync(() => session.IsCameraOn), await context.InvokeAsync(() => session.CameraError));
+            Assert.True(await context.InvokeAsync(() => session.IsVideoConnected));
+            Assert.True(settings.CameraOn);
+
+            // The simulated sky is dark: Daytime brightens it by itself, and leaves the planet settings alone.
+            await WaitFor(context, () => session.DaytimeExposureMs > 5 || session.DaytimeGain > 0, 15, "Daytime to brighten the picture");
+            Assert.Equal(5, settings.VideoExposureMs);
+
+            // Zoom shows the middle at twice the size.
+            await WaitFor(context, () => session.LiveJpeg(false).Jpeg is not null, 10, "a live picture");
+            var whole = OpenGoTo.Core.Imaging.JpegDecoder.ReadSize(session.LiveJpeg(false).Jpeg!);
+            var zoomed = OpenGoTo.Core.Imaging.JpegDecoder.ReadSize(session.LiveJpeg(true).Jpeg!);
+            Assert.Equal(whole.W / 2, zoomed.W);
+            Assert.Equal(0xD8, session.DaytimePictureJpeg()![1]);
+
+            // Planets: the same video, no reconnecting; recording is refused in Daytime only.
+            await context.InvokeAsync(() => session.CameraMode = CameraMode.Planets);
+            Assert.True(await context.InvokeAsync(() => session.IsVideoConnected && session.IsCameraOn));
+
+            // Deep sky: the camera turns to single exposures by itself, and back again.
+            await context.InvokeAsync(() => session.CameraMode = CameraMode.DeepSky);
+            await WaitFor(context, () => session.IsCameraConnected && !session.IsVideoConnected && !session.IsCameraBusy, 15, "the deep-sky camera");
+            Assert.True(await context.InvokeAsync(() => session.IsCameraOn));
+            await context.InvokeAsync(() => session.CameraMode = CameraMode.Daytime);
+            await WaitFor(context, () => session.IsVideoConnected && !session.IsCameraConnected && !session.IsCameraBusy, 15, "the video again");
+
+            // Disconnect turns it off for good (until Connect).
+            await context.InvokeAsync(() => session.DisconnectCameraCommand.ExecuteAsync(null));
+            Assert.False(await context.InvokeAsync(() => session.IsCameraOn || session.IsVideoConnected));
+            Assert.False(settings.CameraOn);
+        }
+        finally
+        {
+            await context.InvokeAsync(session.ShutdownAsync);
+        }
+    }
+
+    [Fact]
+    public async Task The_camera_comes_back_on_when_the_server_starts_again()
+    {
+        using var context = new SessionContext();
+        var settings = TestSettings();
+        settings.CameraOn = true;
+        var session = await context.InvokeAsync(() => new TelescopeSession(settings, new FixedAnswerPrompt(true)));
+        try
+        {
+            await context.InvokeAsync(session.ResumeCameraAsync);
+            Assert.True(await context.InvokeAsync(() => session.IsCameraOn && session.IsVideoConnected));
+            // Shutting down keeps it on for next time.
+            await context.InvokeAsync(session.ShutdownAsync);
+            Assert.True(settings.CameraOn);
+        }
+        finally
+        {
+            await context.InvokeAsync(session.ShutdownAsync);
+        }
+    }
+}

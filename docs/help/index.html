@@ -36,6 +36,7 @@
   <a href="#aircraft">Aircraft</a>
   <a href="#camera">Camera (live stacking)</a>
   <a href="#planets">Planets (video)</a>
+  <a href="#daytime">Daytime (camera)</a>
   <h3>Your phone</h3>
   <a href="#phone-remote">Phone remote</a>
   <a href="#phone-align">Aligning with your phone</a>
@@ -278,11 +279,12 @@
   <p class="summary">Put a camera on the telescope and watch galaxies and nebulae build up on the screen: OpenGoTo takes short exposures one after another, lines them up and averages them.</p>
   <p>Open <b>Camera</b> in the header (in the browser). Press <b>Connect camera</b>, then <b>Start</b>. Each frame is lined up on the stars of the first, so the mount's small tracking errors and an alt-az mount's slow turning of the field don't smear the picture. The longer it runs, the smoother and deeper it gets.</p>
   <h3>Connecting a camera</h3>
-  <p><b>Connect camera</b> finds the camera by itself: a ZWO ASI camera plugged into the server PC, else an ASCOM Alpaca camera on the network. ZWO cameras are read through ZWO's own camera library: on Windows, install ZWO's camera driver and its ASCOM driver (from zwoastro.com, Software), which brings the library; on Linux, ZWO's SDK or INDI's <code>libasi</code>. If something goes wrong, a message says what. For other cameras, open <b>Other cameras</b>:</p>
+  <p><b>Connect camera</b> finds the camera by itself: a ZWO ASI camera plugged into the server PC, else an ASCOM Alpaca camera on the network. ZWO cameras are read through ZWO's own camera library: on Windows, install ZWO's camera driver and its ASCOM driver (from zwoastro.com, Software), which brings the library; on Linux, ZWO's SDK or INDI's <code>libasi</code>. If something goes wrong, a message says what. The camera stays connected while you switch between <b>Deep sky</b>, <b>Planets</b> and <b>Daytime</b>: OpenGoTo turns it from single exposures to video and back by itself. It also comes back on by itself when the server starts again, until you press <b>Disconnect</b>. For other cameras, open <b>Other cameras</b>:</p>
   <ul>
     <li><b>ASCOM driver</b> (Windows): an astronomy camera with an ASCOM driver installed on the server PC (QHY, Svbony, Player One, and cheap eyepiece cameras that come with an ASCOM driver). It needs the free ASCOM Platform from ascom-standards.org. Some drivers, ZWO's among them, are older .NET Framework ones that can't run inside OpenGoTo: the list marks them "can't run here". For a ZWO camera, OpenGoTo uses ZWO's library instead.</li>
     <li><b>ASCOM Alpaca</b>: a camera served on the network, e.g. by ASCOM Remote or a camera with Alpaca built in. Press <b>Find</b>, or enter the address, port (usually 11111) and device number.</li>
     <li><b>Simulator</b>: a made-up camera that photographs the real sky where the telescope points, for trying it out indoors.</li>
+    <li><b>USB video camera</b>: a webcam-style (UVC) camera, such as the cheap eyepiece cameras, chosen from the list (<b>Find</b> looks again). It sends video only, so it works in Planets and Daytime but not Deep sky.</li>
   </ul>
   <p>The status line shows what the camera sees, e.g. "0.50° × 0.28°, 0.93″/px". The sky view draws the same frame around where the telescope points (<b>View</b> ▸ <b>Field of view</b>).</p>
   <h3>Settings that matter</h3>
@@ -317,12 +319,12 @@
   <h2>Planets (video)</h2>
   <p class="summary">Photograph Jupiter, Saturn and Mars in detail: record a minute of video, and OpenGoTo keeps the sharpest frames, lines them up and stacks them.</p>
   <p>The air blurs a planet differently from moment to moment, so in most frames of a video the planet is soft, but in a few it is sharp. This is <b>lucky imaging</b>: grade every frame, keep the sharpest few percent, and average them so the noise goes too.</p>
-  <p>Open <b>Camera</b> in the header and choose <b>Planets</b>. Choose the video camera, press <b>Start video</b>, centre the planet, then press <b>Record</b>.</p>
+  <p>Open <b>Camera</b> in the header and choose <b>Planets</b>. Press <b>Connect camera</b> at the top (if it isn't on already), centre the planet, then press <b>Record</b>.</p>
   <h3>The camera</h3>
   <ul>
-    <li>Any USB video camera that works as a webcam (UVC), such as the cheap eyepiece cameras, works directly: OpenGoTo reads its video itself, on Windows and on Linux (a Raspberry Pi too). macOS isn't supported yet.</li>
-    <li><b>ZWO ASI cameras</b> are read through ZWO's own camera library, which OpenGoTo doesn't include. On Windows, install ZWO's camera driver and its ASCOM driver (from zwoastro.com, Software); the ASCOM driver brings the library. On Linux, install ZWO's SDK or INDI's <code>libasi</code> (it includes the USB rules that let OpenGoTo open the camera). The camera then appears in the list by its name. Its modes are raw 8-bit (RAW8): the whole sensor, then smaller sizes cut from its middle, which run faster. Their frame rates are estimates: the status line shows what the camera really sends.</li>
-    <li>One program at a time can use the camera: close other camera apps, and its ASCOM driver, first. Deep sky and Planets don't use a camera at the same time.</li>
+    <li>Any USB video camera that works as a webcam (UVC), such as the cheap eyepiece cameras, works directly (choose <b>USB video camera</b> under <b>Other cameras</b>): OpenGoTo reads its video itself, on Windows and on Linux (a Raspberry Pi too). macOS isn't supported yet.</li>
+    <li><b>ZWO ASI cameras</b> are read through ZWO's own camera library, which OpenGoTo doesn't include. On Windows, install ZWO's camera driver and its ASCOM driver (from zwoastro.com, Software); the ASCOM driver brings the library. On Linux, install ZWO's SDK or INDI's <code>libasi</code> (it includes the USB rules that let OpenGoTo open the camera). <b>Connect camera</b> then finds it by itself. Its modes are raw 8-bit (RAW8): the whole sensor, then smaller sizes cut from its middle, which run faster. Their frame rates are estimates: the status line shows what the camera really sends.</li>
+    <li>One program at a time can use the camera: close other camera apps, and its ASCOM driver, first.</li>
     <li><b>Mode</b>: the camera's picture sizes, formats and frame rates. The largest size it sends at 30 fps or more is usually best. Some cameras shrink the whole sensor to make a smaller size instead of cutting the middle out, which loses detail: if the page says "This mode shrinks the picture", choose a larger size. That check needs the <b>Pixel size</b> (look up the sensor) and a planet selected in the sky.</li>
     <li>On Linux the user running OpenGoTo must be in the <code>video</code> group (<code>sudo usermod -aG video &lt;user&gt;</code>, then log in again or restart the service).</li>
     <li>Windows doesn't let a Windows service use a camera: for planets, run OpenGoTo as an app (or the server from a terminal), and allow desktop apps to use the camera (Settings ▸ Privacy &amp; security ▸ Camera).</li>
@@ -347,6 +349,18 @@
   <h3>The result</h3>
   <p>When the recording ends, the stack appears under <b>Result</b>. <b>Sharpen</b> brings out detail the way RegiStax's wavelets do; <b>Fine detail</b>, <b>Medium</b> and <b>Coarse</b> say how much of it goes to the finest detail (and the noise), to belts and spots, and to the broad shading. The sliders redraw the picture at once, without recording again. Turn Fine detail down if the picture looks grainy.</p>
   <p><b>Save PNG</b> keeps the picture on the server (in the telescope's folder, under planets) as a 16-bit PNG, with the SER clip beside it; <b>Download</b> saves it from the browser.</p>
+</article>
+
+<article id="daytime" data-keywords="daytime day camera boats sailboats ships birds wildlife landscape terrestrial spotting scope live view auto exposure white balance picture jpeg save download zoom">
+  <h2>Daytime (camera)</h2>
+  <p class="summary">Use the telescope and camera as a long lens in daylight: boats on the water, birds, a far hillside. The brightness and colour set themselves.</p>
+  <p>Open <b>Camera</b> in the header, press <b>Connect camera</b> and choose <b>Daytime</b>. The live view settles in a second or two: OpenGoTo sets the exposure and gain by itself, a few times a second, keeping the exposure to 40 ms or less (so things that move stay sharp) and raising the gain only after that. The status line shows what it chose. Your Planets exposure and gain are left as they were.</p>
+  <ul>
+    <li>A raw camera (such as a ZWO ASI) gets its colours balanced and its picture brightened the way an ordinary camera's would be; in Planets the picture stays raw, so the planet's brightness reads true.</li>
+    <li><b>Zoom</b> shows the middle of the picture at twice the size. For more, choose a smaller <b>Mode</b>: it is cut from the middle of the sensor.</li>
+    <li><b>Save picture</b> keeps the picture as a JPEG on the server (in the telescope's folder, under camera-pictures); <b>Download</b> saves it from the browser.</li>
+    <li>To aim at something on the ground, use the phone's <b>Point</b> and <b>GoTo here</b>, or the arrow buttons. <b>Never point the telescope at or near the Sun without a proper solar filter</b>: it can destroy the camera, and your eye at the eyepiece.</li>
+  </ul>
 </article>
 
 <!-- ============================================================================================ -->

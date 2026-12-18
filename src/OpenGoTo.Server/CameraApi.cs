@@ -100,6 +100,13 @@ public static class CameraApi
             return Results.Json(new { devices = list, note });
         });
 
+        // Daytime: the live picture as a full-quality JPEG, to download.
+        desk.MapGet("/camera/picture.jpg", async Task<IResult> (HttpContext c) =>
+        {
+            var jpeg = await Task.Run(DeskApi.Of(c).Session.DaytimePictureJpeg);
+            return jpeg is null ? Results.NotFound() : Results.File(jpeg, "image/jpeg", TelescopeSession.DaytimePictureName(DateTime.Now));
+        });
+
         // The last planet stack: as shown (JPEG), and as saved (16-bit PNG).
         desk.MapGet("/camera/planet", IResult (HttpContext c) =>
             DeskApi.Of(c).Session.PlanetJpeg is { } jpeg ? Results.File(jpeg, "image/jpeg") : Results.NotFound());
@@ -134,7 +141,7 @@ public static class CameraApi
                 s.StretchBrightness, s.StretchBlackClip, s.StretchSaturation, s.ResetStackOnSlew),
             info?.LayoutText, info?.Layout == PixelLayout.Rgb, info?.ExposureMinSec, info?.ExposureMaxSec, info?.GainMin, info?.GainMax, info?.GainDefault,
             bins, info?.PixelUm, s.CameraEffectivePixelUm, OperatingSystem.IsWindows(),
-            s.CameraMode.ToString(), BuildVideo(s));
+            s.CameraMode.ToString(), BuildVideo(s), s.IsCameraOn, s.CameraName, s.IsCameraBusy);
     }
 
     private static DeskVideo BuildVideo(TelescopeSession s)
@@ -153,6 +160,7 @@ public static class CameraApi
             s.IsRecording, Math.Round(rec?.Progress ?? 0, 3), rec?.Graded ?? 0, rec?.Kept ?? 0, rec?.Skipped ?? 0, rec?.CropSize,
             s.PlanetClipSec, s.PlanetKeepPercent, s.PlanetSaveClip, s.PlanetClipBytes, s.CorrectDispersion,
             s.PlanetSeq, s.PlanetJpeg is not null, s.PlanetSummary,
-            s.SharpenAmount, s.SharpenFine, s.SharpenMedium, s.SharpenCoarse, s.SelectedPlanet?.ToString());
+            s.SharpenAmount, s.SharpenFine, s.SharpenMedium, s.SharpenCoarse, s.SelectedPlanet?.ToString(),
+            s.DaytimeExposureMs is { } dms ? Math.Round(dms, 3) : null, s.DaytimeGain);
     }
 }

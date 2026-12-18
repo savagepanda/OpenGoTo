@@ -212,9 +212,35 @@
           <p>The camera needs the OpenGoTo server, with a camera connected to it.</p>
         </div>
         <div id="camOn">
+          <div class="row cam-connect">
+            <button id="camConnect" class="primary" title="Connect the camera: Deep sky, Planets and Daytime then all use it">Connect camera</button>
+            <button id="camDisconnect">Disconnect</button>
+            <span id="camDesc" class="muted small"></span>
+          </div>
+          <p id="camError" class="small err" hidden></p>
+          <details id="camOther" class="cam-other">
+            <summary>Other cameras</summary>
+            <div class="form">
+              <label for="camKind">Camera</label>
+              <select id="camKind">
+                <option value="Auto">Find automatically (ZWO, Alpaca)</option>
+                <option value="Simulator">Simulator</option>
+                <option value="AscomDriver">ASCOM driver (Windows; deep sky only)</option>
+                <option value="Alpaca">ASCOM Alpaca (network; deep sky only)</option>
+                <option value="Video">USB video camera (Planets and Daytime only)</option>
+              </select><span id="camKindNote" class="muted small"></span>
+              <label for="camDriver" class="cam-ascom">Driver</label><select id="camDriver" class="cam-ascom"></select><span class="muted small cam-ascom" id="camAscomNote"></span>
+              <label for="camFound" class="cam-alpaca">Found</label><select id="camFound" class="cam-alpaca"></select><span class="cam-alpaca"><button id="camFind">Find</button></span>
+              <label for="camHost" class="cam-alpaca">Address</label><input id="camHost" type="text" class="cam-alpaca"><span class="muted small cam-alpaca">host or IP</span>
+              <label for="camPort" class="cam-alpaca">Port</label><input id="camPort" type="number" min="1" max="65535" class="cam-alpaca"><span class="muted small cam-alpaca">usually 11111</span>
+              <label for="camDevice" class="cam-alpaca">Device</label><input id="camDevice" type="number" min="0" max="99" class="cam-alpaca"><span class="muted small cam-alpaca">0 unless the server has several cameras</span>
+              <label for="vidDevice" class="cam-video">Video camera</label><select id="vidDevice" class="cam-video"></select><span class="cam-video"><button id="vidFind">Find</button></span>
+            </div>
+          </details>
           <div class="row cam-modes">
             <button id="camModeDeep" title="Live stacking: galaxies, nebulae and clusters, from frames of seconds each">Deep sky</button>
             <button id="camModePlanets" title="Planetary video: record a minute of video and stack the sharpest frames">Planets</button>
+            <button id="camModeDay" title="Daytime viewing (boats, birds, a far hillside): live video with the brightness and colour set by themselves">Daytime</button>
           </div>
           <div id="camDeep">
           <div id="camView" class="cam-view">
@@ -247,41 +273,27 @@
             <label for="camBlack">Black point</label><input id="camBlack" type="range" min="0" max="10" step="0.1"><span class="muted small">higher hides more of the faint background</span>
             <label for="camSat">Colour</label><input id="camSat" type="range" min="0" max="3" step="0.05"><span></span>
           </div>
-          <h3>Camera</h3>
-          <div class="row"><button id="camConnect" class="primary">Connect camera</button><button id="camDisconnect">Disconnect</button><span id="camDesc" class="muted small"></span></div>
+          <h3>Field</h3>
           <p id="camLayout" class="muted small"></p>
-          <p id="camError" class="small err" hidden></p>
           <div class="form">
             <label for="camReducer">Reducer</label><input id="camReducer" type="number" min="0.2" max="3" step="0.01"><span class="muted small">0.63 for the usual SCT reducer, 1 for none</span>
             <label for="camPixel" class="cam-pixel">Pixel size</label><input id="camPixel" type="number" min="0" max="30" step="0.01" class="cam-pixel"><span id="camPixelNote" class="muted small cam-pixel">µm; only if the driver's is wrong or missing</span>
           </div>
-          <details id="camOther" class="cam-other">
-            <summary>Other cameras</summary>
-            <div class="form">
-              <label for="camKind">Camera</label>
-              <select id="camKind">
-                <option value="Auto">Find automatically (ZWO, Alpaca)</option>
-                <option value="Simulator">Simulator</option>
-                <option value="AscomDriver">ASCOM driver (Windows)</option>
-                <option value="Alpaca">ASCOM Alpaca (network)</option>
-              </select><span id="camKindNote" class="muted small"></span>
-              <label for="camDriver" class="cam-ascom">Driver</label><select id="camDriver" class="cam-ascom"></select><span class="muted small cam-ascom" id="camAscomNote"></span>
-              <label for="camFound" class="cam-alpaca">Found</label><select id="camFound" class="cam-alpaca"></select><span class="cam-alpaca"><button id="camFind">Find</button></span>
-              <label for="camHost" class="cam-alpaca">Address</label><input id="camHost" type="text" class="cam-alpaca"><span class="muted small cam-alpaca">host or IP</span>
-              <label for="camPort" class="cam-alpaca">Port</label><input id="camPort" type="number" min="1" max="65535" class="cam-alpaca"><span class="muted small cam-alpaca">usually 11111</span>
-              <label for="camDevice" class="cam-alpaca">Device</label><input id="camDevice" type="number" min="0" max="99" class="cam-alpaca"><span class="muted small cam-alpaca">0 unless the server has several cameras</span>
-            </div>
-          </details>
           </div>
           <div id="camPlanets" hidden>
             <div id="vidView" class="cam-view">
-              <img id="vidImg" alt="The planet camera's live view" hidden>
-              <p id="vidEmpty" class="muted small">Choose the video camera below and press Start video.</p>
+              <img id="vidImg" alt="The camera's live view" hidden>
+              <p id="vidEmpty" class="muted small">Connect the camera above.</p>
               <button id="vidZoom" class="cam-zoom" title="Show just the planet, at the camera's full resolution">Zoom</button>
               <button id="vidFull" class="cam-full" title="Full screen">⛶</button>
             </div>
             <p id="vidStatus" class="small mono"></p>
             <p id="vidWarn" class="small warn" hidden></p>
+            <div class="row vid-day">
+              <button id="daySave" class="primary" title="Save the picture as a JPEG on the server">Save picture</button>
+              <a id="dayDownload" class="button" download title="Download the picture as a JPEG">Download</a>
+            </div>
+            <div class="vid-planet">
             <div class="row">
               <button id="vidRecord" class="primary" title="Record a clip, keep its sharpest frames and stack them">Record</button>
               <button id="vidCancel" title="Stop the recording without stacking">Stop recording</button>
@@ -314,16 +326,15 @@
               <button id="planetSave" title="Save the picture as a 16-bit PNG on the server">Save PNG</button>
               <a id="planetDownload" class="button" download title="Download the picture as a 16-bit PNG">Download</a>
             </div>
+            </div>
 
-            <h3>Video camera</h3>
+            <h3>Video</h3>
             <div class="form">
-              <label for="vidDevice">Camera</label><select id="vidDevice"></select><span><button id="vidFind">Find</button></span>
               <label for="vidMode">Mode</label><select id="vidMode"></select><span id="vidModeNote" class="muted small"></span>
               <label for="vidExposure">Exposure</label><input id="vidExposure" type="number" min="0.05" step="1"><span id="vidExposureNote" class="muted small">ms; 5-15 for planets</span>
               <label for="vidGain">Gain</label><input id="vidGain" type="number" step="1"><span id="vidGainNote" class="muted small">raise it until Peak reads 60-80%</span>
-              <label for="vidPixel">Pixel size</label><input id="vidPixel" type="number" min="0" max="30" step="0.01"><span class="muted small">µm, for the scale check; look up the sensor</span>
+              <label for="vidPixel" class="vid-planet-row">Pixel size</label><input id="vidPixel" type="number" min="0" max="30" step="0.01" class="vid-planet-row"><span class="muted small vid-planet-row">µm, for the scale check; look up the sensor</span>
             </div>
-            <div class="row"><button id="vidStart" class="primary">Start video</button><button id="vidStop">Stop video</button></div>
             <p id="vidDesc" class="muted small"></p>
             <p id="vidError" class="small err" hidden></p>
           </div>

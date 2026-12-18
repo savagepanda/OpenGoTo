@@ -242,11 +242,13 @@ public static class DeskApi
         ["resetStack"] = (s, _) => s.ResetStackCommand,
         ["saveStack"] = (s, _) => s.SaveStackCommand,
         ["takeDarks"] = (s, _) => s.TakeDarksCommand,
-        ["startVideo"] = (s, _) => s.StartVideoCommand,
-        ["stopVideo"] = (s, _) => s.StopVideoCommand,
+        // The video is the camera too, in Planets and Daytime: these older names turn it on and off.
+        ["startVideo"] = (s, _) => s.ConnectCameraCommand,
+        ["stopVideo"] = (s, _) => s.DisconnectCameraCommand,
         ["recordPlanet"] = (s, _) => s.RecordPlanetCommand,
         ["cancelRecording"] = (s, _) => s.CancelRecordingCommand,
         ["savePlanet"] = (s, _) => s.SavePlanetCommand,
+        ["savePicture"] = (s, _) => s.SavePictureCommand,
     };
 
     private static readonly HashSet<string> NudgeDirections = ["Up", "Down", "Left", "Right"];

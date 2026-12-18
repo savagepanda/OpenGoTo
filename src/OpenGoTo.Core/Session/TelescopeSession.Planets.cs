@@ -40,7 +40,7 @@ public partial class TelescopeSession
     // The newest frame, for the live view (owned by the video loop; read under the lock).
     private readonly object _liveGate = new();
     private VideoFrame? _liveFrame;
-    private (long Seq, bool Crop, byte[] Jpeg)? _liveCache;
+    private (long Seq, bool Crop, bool Day, byte[] Jpeg)? _liveCache;
     private Disc? _liveDisc;
 
     // The last result: the linear stack, and the picture made from it.
@@ -97,12 +97,28 @@ public partial class TelescopeSession
         get => _settings.CameraMode;
         set
         {
+            var from = _settings.CameraMode;
             if (!SetCameraSetting(value, _settings.CameraMode, v => _settings.CameraMode = v)) return;
-            // One camera at a time: the other mode's lets go.
-            if (value == CameraMode.Planets && _camera is not null) _ = DisconnectCameraAsync();
-            if (value == CameraMode.DeepSky && _video is not null) _ = StopVideoAsync();
+            // The camera that is on follows: single exposures for deep sky, video for the others.
+            _ = SwitchCameraModeAsync(from, value);
+            OnPropertyChanged(nameof(IsDaytime));
         }
     }
+
+    /// <summary>Whether the video is for daytime viewing (set by itself), not planets.</summary>
+    public bool IsDaytime => _settings.CameraMode == CameraMode.Daytime;
+
+    // Daytime: the exposure and gain it found (the planet settings are left as they were), and the frame's
+    // levels for the picture. Written on the session thread; the levels are read by the live view too.
+    private double? _dayExposureMs;
+    private int? _dayGain;
+    private volatile FrameLevels _dayLevels = new(0.18, 0, 0, 1, 1);
+
+    /// <summary>The exposure Daytime set, ms (null before it has set one).</summary>
+    public double? DaytimeExposureMs => _dayExposureMs;
+
+    /// <summary>The gain Daytime set.</summary>
+    public int? DaytimeGain => _dayGain;
 
     public string VideoDevice
     {
@@ -218,6 +234,15 @@ public partial class TelescopeSession
         if (_video is not { } v) return;
         try
         {
+            if (IsDaytime)
+            {
+                // Where Daytime left off; the first time, from the planet settings (it finds its own in a second).
+                _dayExposureMs = v.SetExposure(_dayExposureMs ?? _settings.VideoExposureMs);
+                _dayGain = v.SetGain(_dayGain ?? v.Controls.GainDefault);
+                OnPropertyChanged(nameof(DaytimeExposureMs));
+                OnPropertyChanged(nameof(DaytimeGain));
+                return;
+            }
             v.SetExposure(_settings.VideoExposureMs);
             v.SetGain(_settings.VideoGain < 0 ? v.Controls.GainDefault : _settings.VideoGain);
         }
@@ -229,34 +254,17 @@ public partial class TelescopeSession
 
     // --- the stream ----------------------------------------------------------------------------
 
-    /// <summary>Opens the video camera chosen in the settings and starts the live view.</summary>
-    [RelayCommand]
-    private async Task StartVideoAsync()
-    {
-        IVideoSource source;
-        try
-        {
-            source = _settings.VideoDevice switch
-            {
-                "" => throw new InvalidOperationException("Choose the video camera first."),
-                SimulatedVideoId => NewSimulatedVideo(),
-                var id => VideoDevices.Create(id),
-            };
-        }
-        catch (Exception e) when (e is InvalidOperationException or PlatformNotSupportedException)
-        {
-            VideoError = e.Message;
-            AddLog(e.Message, isError: true);
-            return;
-        }
-        await UseVideoAsync(source);
-    }
-
     /// <summary>Opens <paramref name="source"/> and streams from it (tests pass their own).</summary>
     public async Task UseVideoAsync(IVideoSource source)
     {
+        if (await StartVideoSourceAsync(source, quiet: false)) MarkCameraOn(source.Description);
+    }
+
+    private async Task<bool> StartVideoSourceAsync(IVideoSource source, bool quiet)
+    {
         await StopVideoAsync();
-        if (_camera is not null) await DisconnectCameraAsync();
+        // One way at a time: deep sky lets go of the camera.
+        if (_camera is not null) await ReleaseDeepSkyCameraAsync();
         VideoError = "";
         VideoState = "Connecting...";
         VideoMode mode;
@@ -271,9 +279,9 @@ public partial class TelescopeSession
         {
             try { await source.DisposeAsync(); } catch (Exception) { }
             VideoState = "Not connected";
-            VideoError = $"The video camera didn't start: {e.Message}";
-            AddLog(VideoError, isError: true);
-            return;
+            VideoError = $"The video didn't start: {e.Message}";
+            ReportCameraProblem(VideoError, quiet);
+            return false;
         }
         _video = source;
         if (_settings.VideoMode != mode.Key)
@@ -293,6 +301,7 @@ public partial class TelescopeSession
         VideoStats = new VideoStats(0, 0, null, null, null, "");
         NotifyVideoProperties();
         AddLog($"Video started: {source.Description}, {mode.Text}.");
+        return true;
     }
 
     /// <summary>The mode to start in when none is saved: the largest at 25 fps or more, MJPG first.</summary>
@@ -314,7 +323,8 @@ public partial class TelescopeSession
         {
             if (sender != _video) return;
             VideoError = e.Message;
-            AddLog($"The video stopped: {e.Message}", isError: true);
+            ReportCameraProblem($"The camera stopped: {e.Message}");
+            MarkCameraOff();
             _ = StopVideoAsync();
         }, null);
 
@@ -381,7 +391,7 @@ public partial class TelescopeSession
 
     private async Task VideoLoopAsync(IVideoSource source, int run, CancellationToken ct)
     {
-        long frames = 0;
+        long frames = 0, lastMeasure = 0;
         int windowFrames = 0;
         long windowStart = Environment.TickCount64;
         PlanetLook? look = null;
@@ -398,7 +408,22 @@ public partial class TelescopeSession
                 }
                 try
                 {
-                    if (Volatile.Read(ref _recording) is { } rec)
+                    if (IsDaytime)
+                    {
+                        // No planet to look for: measure the brightness and colour, a few times a second, once the
+                        // last change has had time to show (frames already on their way were taken before it).
+                        look = null;
+                        long t = Environment.TickCount64;
+                        if (t - lastMeasure >= Math.Max(250, 3 * (_dayExposureMs ?? 10)) && Volatile.Read(ref _dayAdjusting) == 0)
+                        {
+                            lastMeasure = t;
+                            var levels = Daytime.Measure(frame);
+                            Interlocked.Exchange(ref _dayAdjusting, 1);
+                            var format = frame.Format;
+                            PostForVideo(run, () => AdjustDaytime(levels, format));
+                        }
+                    }
+                    else if (Volatile.Read(ref _recording) is { } rec)
                     {
                         RecordFrame(rec, frame, run);
                         // The box follows the planet; its brightness and size readouts stay as they were.
@@ -432,10 +457,51 @@ public partial class TelescopeSession
         {
             PostForVideo(run, () =>
             {
-                VideoError = $"The video stopped: {e.Message}";
-                AddLog(VideoError, isError: true);
+                VideoError = $"The camera stopped: {e.Message}";
+                ReportCameraProblem(VideoError);
+                MarkCameraOff();
                 _ = StopVideoAsync();
             });
+        }
+        finally
+        {
+            Interlocked.Exchange(ref _dayAdjusting, 0);
+        }
+    }
+
+    // Set while a measurement waits for the session thread, so they don't pile up.
+    private int _dayAdjusting;
+
+    /// <summary>Daytime: sets the exposure and gain from the frame's brightness, and keeps its colour balance.</summary>
+    private void AdjustDaytime(FrameLevels levels, Camera.Video.VideoFormat format)
+    {
+        try
+        {
+            if (!IsDaytime || _video is not { } v) return;
+            // The colour balance and black move slowly, so the picture doesn't shimmer.
+            var old = _dayLevels;
+            const double k = 0.3;
+            _dayLevels = levels with
+            {
+                Black = old.Black + k * (levels.Black - old.Black),
+                RedGain = old.RedGain + k * (levels.RedGain - old.RedGain),
+                BlueGain = old.BlueGain + k * (levels.BlueGain - old.BlueGain),
+            };
+            double exposure = _dayExposureMs ?? _settings.VideoExposureMs;
+            int gain = _dayGain ?? v.Controls.GainDefault;
+            if (Daytime.NextExposure(levels, Daytime.TargetFor(format), exposure, gain, v.Controls) is not { } next) return;
+            if (Math.Abs(next.ExposureMs - exposure) > 1e-6) _dayExposureMs = v.SetExposure(next.ExposureMs);
+            if (next.Gain != gain) _dayGain = v.SetGain(next.Gain);
+            OnPropertyChanged(nameof(DaytimeExposureMs));
+            OnPropertyChanged(nameof(DaytimeGain));
+        }
+        catch (Exception e) when (e is not OutOfMemoryException)
+        {
+            AddLog($"The camera didn't take the exposure or gain: {e.Message}", isError: true);
+        }
+        finally
+        {
+            Interlocked.Exchange(ref _dayAdjusting, 0);
         }
     }
 
@@ -481,28 +547,76 @@ public partial class TelescopeSession
     /// </summary>
     public (long Seq, byte[]? Jpeg) LiveJpeg(bool crop)
     {
+        bool day = IsDaytime;
         VideoFrame? copy;
         lock (_liveGate)
         {
             if (_liveFrame is not { } f) return (0, null);
-            if (_liveCache is { } c && c.Seq == f.Seq && c.Crop == crop) return (c.Seq, c.Jpeg);
-            var buffer = System.Buffers.ArrayPool<byte>.Shared.Rent(f.Length);
-            f.Data.CopyTo(buffer);
-            copy = new VideoFrame(buffer, f.Length, f.Format, f.W, f.H, f.Seq, f.Utc);
+            if (_liveCache is { } c && c.Seq == f.Seq && c.Crop == crop && c.Day == day) return (c.Seq, c.Jpeg);
+            copy = CopyOf(f);
         }
         using (copy)
         {
             PixelRect? rect = null;
-            if (crop && _liveDisc is { } d)
+            if (crop && day)
+            {
+                // Daytime zoom: the middle of the frame at twice the size.
+                rect = new PixelRect(copy.W / 4 & ~1, copy.H / 4 & ~1, copy.W / 2, copy.H / 2);
+            }
+            else if (crop && _liveDisc is { } d)
             {
                 int size = (int)Math.Clamp(Math.Max(d.BoxW, d.BoxH) * 1.6 + 32, 160, Math.Min(copy.W, copy.H));
                 rect = PixelRect.Around(d.X, d.Y, size).ClampTo(copy.W, copy.H);
             }
             byte[] jpeg;
-            try { jpeg = FramePictures.Jpeg(copy, rect); }
+            try { jpeg = day ? Daytime.Jpeg(copy, rect, _dayLevels) : FramePictures.Jpeg(copy, rect); }
             catch (Exception e) when (e is InvalidDataException or IndexOutOfRangeException or ArgumentException) { return (0, null); }
-            lock (_liveGate) _liveCache = (copy.Seq, crop, jpeg);
+            lock (_liveGate) _liveCache = (copy.Seq, crop, day, jpeg);
             return (copy.Seq, jpeg);
+        }
+    }
+
+    /// <summary>A copy of a frame the video loop may let go of at any moment (call under the lock).</summary>
+    private static VideoFrame CopyOf(VideoFrame f)
+    {
+        var buffer = System.Buffers.ArrayPool<byte>.Shared.Rent(f.Length);
+        f.Data.CopyTo(buffer);
+        return new VideoFrame(buffer, f.Length, f.Format, f.W, f.H, f.Seq, f.Utc);
+    }
+
+    /// <summary>The live picture as it looks in Daytime, whole and at full quality, for saving; null with no video.</summary>
+    public byte[]? DaytimePictureJpeg()
+    {
+        VideoFrame? copy;
+        lock (_liveGate)
+        {
+            if (_liveFrame is not { } f) return null;
+            copy = CopyOf(f);
+        }
+        using (copy) return Daytime.Jpeg(copy, null, _dayLevels, quality: 92);
+    }
+
+    /// <summary>A file name for a daytime picture, e.g. "Camera 2026-12-18 143207.jpg".</summary>
+    public static string DaytimePictureName(DateTime local) =>
+        string.Create(CultureInfo.InvariantCulture, $"Camera {local:yyyy-MM-dd HHmmss}.jpg");
+
+    [RelayCommand]
+    private async Task SavePictureAsync()
+    {
+        if (_settings.ReadOnly) { AddLog("This run doesn't save files.", isError: true); return; }
+        var jpeg = await Task.Run(DaytimePictureJpeg);
+        if (jpeg is null) { AddLog("Connect the camera first.", isError: true); return; }
+        string folder = Path.Combine(_settings.FolderPath, "camera-pictures");
+        string path = Path.Combine(folder, DaytimePictureName(DateTime.Now));
+        try
+        {
+            Directory.CreateDirectory(folder);
+            await File.WriteAllBytesAsync(path, jpeg);
+            AddLog($"Picture saved: {path}");
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            AddLog($"The picture couldn't be saved: {e.Message}", isError: true);
         }
     }
 
@@ -511,7 +625,8 @@ public partial class TelescopeSession
     [RelayCommand]
     private void RecordPlanet()
     {
-        if (_video?.Mode is not { } mode) { AddLog("Start the video first.", isError: true); return; }
+        if (_video?.Mode is not { } mode) { AddLog("Connect the camera first.", isError: true); return; }
+        if (IsDaytime) { AddLog("Switch to Planets to record a planet.", isError: true); return; }
         if (_recording is not null || IsRecording) return;
         if (_liveDisc is not { } disc) { AddLog("No planet in view: centre it first.", isError: true); return; }
         if (disc.TouchesEdge) { AddLog("The planet runs off the edge of the picture: centre it first.", isError: true); return; }

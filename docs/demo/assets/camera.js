@@ -1,6 +1,6 @@
 "use strict";
 // The Camera page: deep sky (the live stack's picture, its buttons and settings, and which camera to use) and
-// planets (the video camera's live view, recording, and the stacked, sharpened result).
+// planets (the live video, recording, and the stacked, sharpened result), and daytime (the live video, set by itself).
 // Uses desk.js's helpers ($, api, command, setValues, S...). Copes with S.camera missing (the demo has no server).
 
 const cameraPage = (() => {
@@ -13,6 +13,7 @@ const cameraPage = (() => {
   const liveSrc = () => `api/desk/camera/live?k=${encodeURIComponent(KEY)}${zoom ? "&crop=1" : ""}`;
   const planetUrl = seq => `api/desk/camera/planet?k=${encodeURIComponent(KEY)}&seq=${seq}`;
   const pngUrl = () => `api/desk/camera/planet.png?k=${encodeURIComponent(KEY)}`;
+  const pictureUrl = () => `api/desk/camera/picture.jpg?k=${encodeURIComponent(KEY)}`;
 
   function duration(sec) {
     sec = Math.round(sec);
@@ -42,16 +43,20 @@ const cameraPage = (() => {
     sky.setCameraFrame(c && c.connected && c.fieldWidthDeg ? { widthDeg: c.fieldWidthDeg, heightDeg: c.fieldHeightDeg } : null);
     $("camOff").hidden = !!c;
     $("camOn").hidden = !c;
-    const v = c && c.video, planets = !!v && c.mode === "Planets";
+    // Planets and Daytime both show the video; Deep sky the stack.
+    const v = c && c.video, day = !!v && c.mode === "Daytime", video = !!v && (c.mode === "Planets" || day);
     // The live video streams only while it is on screen.
-    setLive(planets && isOpen() && v.connected);
+    setLive(video && isOpen() && v.connected);
     if (!c || !isOpen()) return;
-    $("camModeDeep").classList.toggle("on", !planets);
-    $("camModePlanets").classList.toggle("on", planets);
+    renderCamera(c);
+    $("camModeDeep").classList.toggle("on", !video);
+    $("camModePlanets").classList.toggle("on", video && !day);
+    $("camModeDay").classList.toggle("on", day);
     $("camModePlanets").hidden = !v;
-    $("camDeep").hidden = planets;
-    $("camPlanets").hidden = !planets;
-    if (planets) { renderPlanets(v); return; }
+    $("camModeDay").hidden = !v;
+    $("camDeep").hidden = video;
+    $("camPlanets").hidden = !video;
+    if (video) { renderPlanets(c, v, day); return; }
     const st = c.settings, busy = c.stacking || c.takingDarks;
 
     // The picture: fetched again when the server has a new one.
@@ -66,7 +71,7 @@ const cameraPage = (() => {
         img.src = frameUrl(c.frameSeq);
       }
     }
-    setText("camEmpty", !c.connected ? "No picture yet. Press Connect camera below, then Start."
+    setText("camEmpty", c.busy ? "Connecting the camera…" : !c.connected ? "No picture yet. Connect the camera above, then press Start."
       : c.stacking ? "Waiting for the first frame…" : "No picture yet. Press Start.");
     setText("camStatus", statusLine(c));
     $("camProblem").hidden = !c.problem;
@@ -104,15 +109,43 @@ const cameraPage = (() => {
     setVal($("camBlack"), st.stretchBlackClip);
     setVal($("camSat"), st.stretchSaturation);
 
-    // Camera: Connect finds it; the other kinds wait under "Other cameras" (open when one of them is chosen).
+    // Field
+    setVal($("camReducer"), st.reducer);
+    setVal($("camPixel"), st.pixelSizeUm > 0 ? st.pixelSizeUm : "");
+    $("camPixel").placeholder = c.driverPixelUm != null ? String(c.driverPixelUm) : c.connected ? "not given" : "";
+    const pixelMissing = c.connected && c.driverPixelUm == null && !(st.pixelSizeUm > 0);
+    setText("camPixelNote", pixelMissing
+      ? "µm: the camera doesn't say. Look up the sensor (e.g. 2.9 for an IMX585) and enter it here."
+      : "µm; only if the camera's is wrong");
+    // The pixel size only matters when the camera doesn't give it (or one was typed in to fix it).
+    document.querySelectorAll("#camOn .cam-pixel").forEach(el => el.classList.toggle("cam-hide", !pixelMissing && !(st.pixelSizeUm > 0)));
+    setText("camLayout", !c.connected ? "" : c.cameraMadeColour
+      ? `Colour made by the camera (${c.layout}). It stacks, but the picture is noisier than from a raw camera, and darks help less.`
+      : `Sensor: ${c.layout}.`);
+  }
+
+  // --- the camera, for every mode ---
+
+  function renderCamera(c) {
+    const st = c.settings, busy = c.busy || c.stacking || c.takingDarks;
+    setText("camDesc", c.busy ? "Connecting…" : c.on ? c.name : "");
+    $("camConnect").disabled = busy || (c.video && c.video.recording);
+    setText("camConnect", c.on ? "Reconnect" : "Connect camera");
+    $("camDisconnect").disabled = !c.on || c.busy;
+    $("camError").hidden = !c.error;
+    setText("camError", c.error);
+
+    // Connect finds it; the other kinds wait under "Other cameras" (open when one of them is chosen).
     const kind = c.kind === "None" ? "Auto" : c.kind;
     setVal($("camKind"), kind);
     if (kind !== "Auto" && !otherOpened) { otherOpened = true; $("camOther").open = true; }
     setText("camKindNote", kind === "Auto" ? "Connect looks for a ZWO camera, then an Alpaca camera on the network" : "");
-    const ascom = kind === "AscomDriver", alpaca = kind === "Alpaca";
+    const ascom = kind === "AscomDriver", alpaca = kind === "Alpaca", usb = kind === "Video";
     document.querySelectorAll("#camOn .cam-ascom").forEach(el => el.classList.toggle("cam-hide", !ascom));
     document.querySelectorAll("#camOn .cam-alpaca").forEach(el => el.classList.toggle("cam-hide", !alpaca));
+    document.querySelectorAll("#camOn .cam-video").forEach(el => el.classList.toggle("cam-hide", !usb));
     if ((ascom || alpaca) && !devices && !finding) findDevices();
+    if (usb) renderVideoDevices(c.video);
     const drivers = (devices ? devices.ascom : []).map(d => [d.progId, d.name + (d.cantRun ? " (can't run here)" : "")]);
     if (st.ascomDriver && !drivers.some(d => d[0] === st.ascomDriver)) drivers.unshift([st.ascomDriver, st.ascomDriver]);
     if (!drivers.length) drivers.push(["", finding ? "Looking…" : "No ASCOM camera drivers found"]);
@@ -128,24 +161,20 @@ const cameraPage = (() => {
     setVal($("camHost"), st.host);
     setVal($("camPort"), st.port);
     setVal($("camDevice"), st.device);
-    setVal($("camReducer"), st.reducer);
-    setVal($("camPixel"), st.pixelSizeUm > 0 ? st.pixelSizeUm : "");
-    $("camPixel").placeholder = c.driverPixelUm != null ? String(c.driverPixelUm) : c.connected ? "not given" : "";
-    const pixelMissing = c.connected && c.driverPixelUm == null && !(st.pixelSizeUm > 0);
-    setText("camPixelNote", pixelMissing
-      ? "µm: the camera doesn't say. Look up the sensor (e.g. 2.9 for an IMX585) and enter it here."
-      : "µm; only if the camera's is wrong");
-    // The pixel size only matters when the camera doesn't give it (or one was typed in to fix it).
-    document.querySelectorAll("#camOn .cam-pixel").forEach(el => el.classList.toggle("cam-hide", !pixelMissing && !(st.pixelSizeUm > 0)));
-    setText("camDesc", c.connected ? c.description : c.state === "Looking for the camera..." || c.state === "Connecting..." ? c.state : "");
-    $("camConnect").disabled = busy || c.state === "Looking for the camera..." || c.state === "Connecting...";
-    setText("camConnect", c.connected ? "Reconnect" : "Connect camera");
-    $("camDisconnect").disabled = !c.connected;
-    setText("camLayout", !c.connected ? "" : c.cameraMadeColour
-      ? `Colour made by the camera (${c.layout}). It stacks, but the picture is noisier than from a raw camera, and darks help less.`
-      : `Sensor: ${c.layout}.`);
-    $("camError").hidden = !c.error;
-    setText("camError", c.error);
+  }
+
+  /** The USB video cameras, under Other cameras. */
+  function renderVideoDevices(v) {
+    if (!v) return;
+    if (!videoDevices && !findingVideo) findVideoDevices();
+    const devs = (videoDevices ? videoDevices.devices : []).map(d => [d.id, d.name]);
+    if (v.device && !devs.some(d => d[0] === v.device)) devs.push([v.device, findingVideo ? "Looking…" : "Not plugged in: " + v.device]);
+    if (!v.device) devs.unshift(["", findingVideo ? "Looking…" : "Choose…"]);
+    const dk = JSON.stringify(devs);
+    if (dk !== videoDeviceKey && document.activeElement !== $("vidDevice")) { videoDeviceKey = dk; fillSelect($("vidDevice"), devs, v.device); }
+    else setVal($("vidDevice"), v.device);
+    $("vidDevice").disabled = v.recording;
+    $("vidFind").disabled = findingVideo;
   }
 
   // --- planets ---
@@ -162,9 +191,14 @@ const cameraPage = (() => {
     return n >= 1e9 ? (n / 1e9).toFixed(1) + " GB" : Math.max(1, Math.round(n / 1e6)) + " MB";
   }
 
-  function videoLine(v) {
+  function videoLine(v, day) {
     if (!v.connected) return v.state;
     const parts = [v.state, `${Math.round(v.fps)} fps` + (v.modeFps ? ` of ${Math.round(v.modeFps)}` : "")];
+    if (day) {
+      if (v.dayExposureMs != null) parts.push(`set by itself: ${exposureText(v.dayExposureMs)}` + (v.dayGain != null ? `, gain ${v.dayGain}` : ""));
+      if (v.dropped) parts.push(`${v.dropped} dropped`);
+      return parts.join(" · ");
+    }
     if (v.recording) parts.push(`${v.graded} graded, ${v.kept} kept` + (v.skipped ? `, ${v.skipped} without the planet` : ""));
     if (v.discPx != null) parts.push(`${v.planet || "Planet"} ${Math.round(v.discPx)} px across`);
     else if (!v.recording) parts.push("no planet in view");
@@ -173,6 +207,8 @@ const cameraPage = (() => {
     if (v.dropped) parts.push(`${v.dropped} dropped`);
     return parts.join(" · ");
   }
+
+  const exposureText = ms => ms >= 100 ? `${Math.round(ms)} ms` : ms >= 1 ? `${+ms.toFixed(1)} ms` : `${+(ms * 1000).toFixed(0)} µs`;
 
   function videoWarnings(v) {
     const w = [];
@@ -187,16 +223,26 @@ const cameraPage = (() => {
     return w;
   }
 
-  function renderPlanets(v) {
+  function renderPlanets(c, v, day) {
     $("vidImg").hidden = !v.connected;
     $("vidEmpty").hidden = v.connected;
-    setText("vidEmpty", v.device ? "Press Start video." : "Choose the video camera below and press Start video.");
+    setText("vidEmpty", c.busy ? "Connecting the camera…" : c.on ? "Starting the video…" : "Connect the camera above.");
     $("vidZoom").classList.toggle("on", zoom);
     $("vidZoom").disabled = !v.connected;
-    setText("vidStatus", videoLine(v));
-    const warnings = videoWarnings(v);
+    $("vidZoom").title = day ? "Show the middle of the picture at twice the size" : "Show just the planet, at the camera's full resolution";
+    setText("vidStatus", videoLine(v, day));
+    // What belongs to one mode only.
+    document.querySelectorAll("#camPlanets .vid-day").forEach(el => el.hidden = !day);
+    document.querySelectorAll("#camPlanets .vid-planet").forEach(el => el.hidden = day);
+    document.querySelectorAll("#camPlanets .vid-planet-row").forEach(el => el.classList.toggle("cam-hide", day));
+    const warnings = day ? [] : videoWarnings(v);
     $("vidWarn").hidden = !warnings.length;
     setText("vidWarn", warnings.join(" "));
+
+    // Daytime: the picture to keep.
+    $("daySave").disabled = !v.connected;
+    $("dayDownload").classList.toggle("disabled", !v.connected);
+    $("dayDownload").href = v.connected ? pictureUrl() : "#";
 
     $("vidRecord").disabled = !v.connected || v.recording || v.discPx == null;
     $("vidCancel").disabled = !v.recording;
@@ -229,36 +275,34 @@ const cameraPage = (() => {
     $("planetDownload").classList.toggle("disabled", !v.hasPlanet);
     $("planetDownload").href = v.hasPlanet ? pngUrl() : "#";
 
-    // The camera
-    if (!videoDevices && !findingVideo) findVideoDevices();
-    const devs = (videoDevices ? videoDevices.devices : []).map(d => [d.id, d.name]);
-    if (v.device && !devs.some(d => d[0] === v.device)) devs.push([v.device, findingVideo ? "Looking…" : "Not plugged in: " + v.device]);
-    if (!v.device) devs.unshift(["", findingVideo ? "Looking…" : "Choose…"]);
-    const dk = JSON.stringify(devs);
-    if (dk !== videoDeviceKey && document.activeElement !== $("vidDevice")) { videoDeviceKey = dk; fillSelect($("vidDevice"), devs, v.device); }
-    else setVal($("vidDevice"), v.device);
-    $("vidDevice").disabled = v.recording;
-    $("vidFind").disabled = findingVideo;
+    // The video's settings: in Daytime the exposure and gain are set by themselves, and only shown.
     const modes = v.modes.map(m => [m.key, m.text]);
-    if (!modes.length) modes.push(["", "Start the video to see its modes"]);
+    if (!modes.length) modes.push(["", "Connect the camera to see its modes"]);
     const mk = JSON.stringify(modes);
     if (mk !== videoModeKey && document.activeElement !== $("vidMode")) { videoModeKey = mk; fillSelect($("vidMode"), modes, v.modeNow || ""); }
     else setVal($("vidMode"), v.modeNow || "");
     $("vidMode").disabled = !v.connected || v.recording;
-    setText("vidModeNote", v.connected ? "the largest size the camera sends at 30 fps or more is usually best" : "");
-    setVal($("vidExposure"), v.exposureMs);
-    setText("vidExposureNote", v.exposureMaxMs != null
-      ? `ms; 5-15 for planets (this camera: ${+v.exposureMinMs.toPrecision(2)}-${+v.exposureMaxMs.toPrecision(3)})` : "ms; 5-15 for planets");
-    setVal($("vidGain"), v.gain < 0 ? "" : v.gain);
-    $("vidGain").placeholder = v.gainDefault != null ? String(v.gainDefault) : "";
-    setText("vidGainNote", (v.gainMax != null ? `${v.gainMin}-${v.gainMax}; ` : "") + "raise it until Peak reads 60-80%");
+    setText("vidModeNote", !v.connected ? "" : day ? "a smaller size cut from the middle magnifies more"
+      : "the largest size the camera sends at 30 fps or more is usually best");
+    $("vidExposure").disabled = day;
+    $("vidGain").disabled = day;
+    if (day) {
+      setVal($("vidExposure"), v.dayExposureMs != null ? v.dayExposureMs : "");
+      setVal($("vidGain"), v.dayGain != null ? v.dayGain : "");
+      setText("vidExposureNote", "ms; set by itself in Daytime");
+      setText("vidGainNote", "set by itself in Daytime");
+    } else {
+      setVal($("vidExposure"), v.exposureMs);
+      setText("vidExposureNote", v.exposureMaxMs != null
+        ? `ms; 5-15 for planets (this camera: ${+v.exposureMinMs.toPrecision(2)}-${+v.exposureMaxMs.toPrecision(3)})` : "ms; 5-15 for planets");
+      setVal($("vidGain"), v.gain < 0 ? "" : v.gain);
+      $("vidGain").placeholder = v.gainDefault != null ? String(v.gainDefault) : "";
+      setText("vidGainNote", (v.gainMax != null ? `${v.gainMin}-${v.gainMax}; ` : "") + "raise it until Peak reads 60-80%");
+    }
     setVal($("vidPixel"), v.pixelSizeUm > 0 ? v.pixelSizeUm : "");
-    $("vidStart").disabled = !v.device || v.recording;
-    setText("vidStart", v.connected ? "Restart video" : "Start video");
-    $("vidStop").disabled = !v.connected;
     setText("vidDesc", v.connected ? v.description
-      : !v.supported ? "USB video cameras work on Windows and Linux; macOS isn't supported yet. The simulated camera works anywhere." : "");
-    $("vidError").hidden = !v.error;
+      : !v.supported ? "Video works on Windows and Linux; macOS isn't supported yet. The simulated camera works anywhere." : "");
+    $("vidError").hidden = !v.error || !!c.error;
     setText("vidError", v.error);
   }
 
@@ -324,6 +368,8 @@ const cameraPage = (() => {
 
   $("camModeDeep").onclick = () => setValues({ cameraMode: "DeepSky" });
   $("camModePlanets").onclick = () => setValues({ cameraMode: "Planets" });
+  $("camModeDay").onclick = () => setValues({ cameraMode: "Daytime" });
+  $("daySave").onclick = () => command("savePicture");
   $("vidZoom").onclick = () => { zoom = !zoom; render(); };
   $("vidFull").onclick = fullScreen("vidView");
   $("vidRecord").onclick = () => command("recordPlanet");
@@ -344,8 +390,6 @@ const cameraPage = (() => {
   onSet("vidExposure", "videoExposureMs", num);
   $("vidGain").onchange = () => setValues({ videoGain: num($("vidGain")) ?? -1 });
   $("vidPixel").onchange = () => setValues({ videoPixelSizeUm: num($("vidPixel")) ?? 0 });
-  $("vidStart").onclick = () => command("startVideo");
-  $("vidStop").onclick = () => command("stopVideo");
 
   $("camFound").onchange = () => {
     const a = devices && devices.alpaca[+$("camFound").value];

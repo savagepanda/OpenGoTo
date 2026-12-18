@@ -244,7 +244,7 @@ public sealed class ServerVideoTests : IAsyncLifetime
     [Fact]
     public async Task Planet_video_streams_as_mjpeg_and_gives_a_stacked_picture()
     {
-        Assert.True(await PostOkAsync("api/desk/set", new { cameraMode = "Planets", videoDevice = "simulator", videoMode = "640x480-Yuy2-30", planetClipSec = 5 }));
+        Assert.True(await PostOkAsync("api/desk/set", new { cameraMode = "Planets", cameraKind = "Video", videoDevice = "simulator", videoMode = "640x480-Yuy2-30", planetClipSec = 5 }));
         Assert.True(await PostOkAsync("api/desk/command", new { name = "startVideo" }));
         var video = (await GetJsonAsync("api/desk/state")).GetProperty("camera").GetProperty("video");
         Assert.True(video.GetProperty("connected").GetBoolean(), video.GetProperty("error").GetString());

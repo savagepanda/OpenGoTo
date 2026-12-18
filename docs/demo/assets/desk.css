@@ -214,7 +214,8 @@ p.err { color: #ff8a80; }
 .cam-other { margin: 10px 0 4px; }
 .cam-other > summary { cursor: pointer; color: var(--dim); font-size: 13px; }
 .cam-other[open] > summary { margin-bottom: 8px; }
-.cam-modes { margin-bottom: 8px; }
+.cam-connect { margin-top: 0; }
+.cam-modes { margin: 12px 0 8px; padding-top: 10px; border-top: 1px solid var(--line); }
 .cam-modes button.on { background: #24364d; border-color: #4a6a94; }
 .cam-zoom { position: absolute; left: 6px; top: 6px; padding: 2px 8px; opacity: .75; }
 .cam-zoom.on { opacity: 1; background: #24364d; }

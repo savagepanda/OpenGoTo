@@ -61,7 +61,10 @@ public sealed class Rig : IAsyncDisposable
         var context = new SessionContext($"Telescope {id}");
         context.UnhandledException += (_, ex) => log.LogError(ex, "[{Rig}] Unexpected error", id);
         var session = await context.InvokeAsync(() => new TelescopeSession(settings, new WebPrompt(), context));
-        return new Rig(id, folder, context, session, log);
+        var rig = new Rig(id, folder, context, session, log);
+        // The camera, if it was on when the server stopped (in the background: it can take a few seconds).
+        if (settings.CameraOn) _ = context.InvokeAsync(session.ResumeCameraAsync);
+        return rig;
     }
 
     private void OnLog(object? sender, NotifyCollectionChangedEventArgs e)

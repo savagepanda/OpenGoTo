@@ -279,35 +279,154 @@ public partial class TelescopeSession
     /// <summary>The ZWO SDK the session uses (tests set their own); ZWO's library when null.</summary>
     public IAsiApi? AsiApi { get; set; }
 
+    // One camera for every mode: Connect turns it on, and switching between Deep sky, Planets and Daytime
+    // opens it the way that mode needs (single exposures, or video) by itself.
+    private readonly SemaphoreSlim _cameraSwitch = new(1, 1);
+
+    /// <summary>Whether the camera is on: connected, in whichever way the mode uses it.</summary>
+    [ObservableProperty] private bool _isCameraOn;
+
+    /// <summary>The camera's name while it is on, e.g. "ZWO ASI662MC".</summary>
+    [ObservableProperty] private string _cameraName = "";
+
+    /// <summary>Set while the camera is being connected or switched to another mode.</summary>
+    [ObservableProperty] private bool _isCameraBusy;
+
     [RelayCommand]
     private async Task ConnectCameraAsync()
     {
-        if (_cameraConnecting) return;
-        _cameraConnecting = true;
-        try
+        if (IsCameraBusy) return;
+        bool ok = await OpenCameraForModeAsync(quiet: false);
+        if (_settings.CameraOn != ok)
         {
-            CameraError = "";
-            CameraState = "Looking for the camera...";
-            ICamera camera;
-            try
-            {
-                camera = await CreateCameraAsync();
-            }
-            catch (Exception e) when (e is InvalidOperationException or PlatformNotSupportedException or IOException)
-            {
-                CameraState = "Not connected";
-                ReportCameraProblem(e.Message);
-                return;
-            }
-            await UseCameraAsync(camera);
-        }
-        finally
-        {
-            _cameraConnecting = false;
+            _settings.CameraOn = ok;
+            _settings.Save();
         }
     }
 
-    private bool _cameraConnecting;
+    /// <summary>Connects the camera again if it was on when the server last stopped (no dialog if it isn't there).</summary>
+    public async Task ResumeCameraAsync()
+    {
+        if (!_settings.CameraOn || IsCameraOn || IsCameraBusy) return;
+        AddLog("Connecting the camera again, as it was when the server stopped.");
+        await OpenCameraForModeAsync(quiet: true);
+    }
+
+    /// <summary>
+    /// Opens the camera the way the current mode uses it (letting go of the other way first). False when it
+    /// couldn't: the reason goes to the log, and, unless <paramref name="quiet"/>, a dialog.
+    /// </summary>
+    private async Task<bool> OpenCameraForModeAsync(bool quiet)
+    {
+        await _cameraSwitch.WaitAsync();
+        IsCameraBusy = true;
+        CameraError = "";
+        try
+        {
+            bool video = _settings.CameraMode != CameraMode.DeepSky;
+            if (video)
+            {
+                if (_camera is not null) await ReleaseDeepSkyCameraAsync();
+                if (_video is not null) { ApplyVideoControls(); return MarkCameraOn(_video.Description); }
+                VideoState = "Looking for the camera...";
+                var source = await CreateVideoSourceAsync();
+                if (!await StartVideoSourceAsync(source, quiet)) return MarkCameraOff();
+                return MarkCameraOn(source.Description);
+            }
+            if (_video is not null) await StopVideoAsync();
+            if (_camera is not null) return MarkCameraOn(_camera.Info.Name);
+            CameraState = "Looking for the camera...";
+            var camera = await CreateCameraAsync();
+            if (!await ConnectDeepSkyCameraAsync(camera, quiet)) return MarkCameraOff();
+            return MarkCameraOn(camera.Info.Name);
+        }
+        catch (Exception e) when (e is InvalidOperationException or PlatformNotSupportedException or IOException)
+        {
+            CameraState = "Not connected";
+            VideoState = "Not connected";
+            ReportCameraProblem(e.Message, quiet);
+            return MarkCameraOff();
+        }
+        finally
+        {
+            IsCameraBusy = false;
+            _cameraSwitch.Release();
+        }
+    }
+
+    private bool MarkCameraOn(string name)
+    {
+        IsCameraOn = true;
+        CameraName = name;
+        return true;
+    }
+
+    private bool MarkCameraOff()
+    {
+        IsCameraOn = false;
+        CameraName = "";
+        return false;
+    }
+
+    /// <summary>The mode changed: if the camera is on, it is opened the way the new mode uses it.</summary>
+    private async Task SwitchCameraModeAsync(CameraMode from, CameraMode to)
+    {
+        if (!IsCameraOn)
+        {
+            // Not on (or put there by a test): just let go of what the new mode doesn't use.
+            if (to != CameraMode.DeepSky && _camera is not null) await ReleaseDeepSkyCameraAsync();
+            if (to == CameraMode.DeepSky && _video is not null) await StopVideoAsync();
+            return;
+        }
+        if (from != CameraMode.DeepSky && to != CameraMode.DeepSky)
+        {
+            // Planets and Daytime share the video: only the exposure and gain change hands.
+            CancelRecordingWith("The camera went to Daytime: the recording was stopped.");
+            _liveDisc = null;
+            ApplyVideoControls();
+            return;
+        }
+        if (!await OpenCameraForModeAsync(quiet: false))
+            AddLog("The camera is off: press Connect camera to try again.");
+    }
+
+    /// <summary>The video camera for Planets and Daytime: the same camera as for deep sky where it streams video.</summary>
+    private async Task<IVideoSource> CreateVideoSourceAsync()
+    {
+        var kind = _settings.CameraConnection;
+        // ZWO's ASCOM driver can't run here, but its camera is reached through ZWO's library, as for deep sky.
+        if (kind == CameraKind.AscomDriver && AscomInProcCheck.WouldCrash(_settings.CameraAscomDriver)) kind = CameraKind.Auto;
+        switch (kind)
+        {
+            case CameraKind.Simulator:
+                return NewSimulatedVideo();
+            case CameraKind.Video:
+                return _settings.VideoDevice switch
+                {
+                    "" => throw new InvalidOperationException("Choose the video camera under Other cameras first."),
+                    SimulatedVideoId => NewSimulatedVideo(),
+                    var id => VideoDevices.Create(id),
+                };
+            case CameraKind.AscomDriver:
+            case CameraKind.Alpaca:
+                throw new InvalidOperationException(
+                    "An ASCOM camera takes single exposures only, so it can't stream the video Planets and Daytime use. " +
+                    "Use Deep sky with it, or choose a ZWO or USB video camera under Other cameras.");
+            default:
+            {
+                if (!VideoDevices.Supported) throw new PlatformNotSupportedException("Video works on Windows and Linux; macOS isn't supported yet.");
+                var api = AsiApi ?? await Task.Run(() => AsiSdk.Shared);
+                if (api is not null && await Task.Run(() => ZwoSource.List(api)) is { Count: > 0 } zwo)
+                    return new ZwoSource(zwo[0].Id, zwo[0].Name, api);
+                // A USB video camera chosen before Connect found cameras by itself.
+                if (_settings.VideoDevice is { Length: > 0 } device)
+                    return device == SimulatedVideoId ? NewSimulatedVideo() : VideoDevices.Create(device);
+                throw new IOException("No ZWO camera was found for video. Check that it is plugged in. " +
+                    (api is null ? ZwoSource.MissingLibraryMessage + " " : "") +
+                    "For a USB video camera, choose it under Other cameras.");
+            }
+        }
+    }
 
     private async Task<ICamera> CreateCameraAsync()
     {
@@ -338,6 +457,9 @@ public partial class TelescopeSession
                 return string.IsNullOrWhiteSpace(_settings.CameraHost)
                     ? throw new InvalidOperationException("Enter the Alpaca camera's address first.")
                     : AscomCamera.ForAlpaca(_settings.CameraHost, _settings.CameraPort, _settings.CameraDevice);
+            case CameraKind.Video:
+                throw new InvalidOperationException("A USB video camera streams video only: use it in Planets or Daytime. " +
+                    "For deep sky, choose another camera under Other cameras.");
             default:
                 return await FindCameraAsync();
         }
@@ -372,19 +494,24 @@ public partial class TelescopeSession
             "For a camera of another brand, choose it under Other cameras.");
     }
 
-    /// <summary>Shows why the camera didn't connect: on the page, in the log, and in a dialog.</summary>
-    private void ReportCameraProblem(string message)
+    /// <summary>Shows why the camera didn't connect: on the page, in the log, and (unless quiet) in a dialog.</summary>
+    private void ReportCameraProblem(string message, bool quiet = false)
     {
         CameraError = message;
         AddLog(message, isError: true);
-        _prompt.Notify("Camera", message, PromptStyle.Warning);
+        if (!quiet) _prompt.Notify("Camera", message, PromptStyle.Warning);
     }
 
-    /// <summary>Connects to <paramref name="camera"/> and makes it the session's camera (tests pass their own).</summary>
+    /// <summary>Connects to <paramref name="camera"/> and makes it the session's camera for deep sky (tests pass their own).</summary>
     public async Task UseCameraAsync(ICamera camera)
     {
-        if (_camera is not null) await DisconnectCameraAsync();
-        // One camera at a time: planetary video lets go of its camera.
+        if (await ConnectDeepSkyCameraAsync(camera, quiet: false)) MarkCameraOn(camera.Info.Name);
+    }
+
+    private async Task<bool> ConnectDeepSkyCameraAsync(ICamera camera, bool quiet)
+    {
+        if (_camera is not null) await ReleaseDeepSkyCameraAsync();
+        // One way at a time: the video lets go of the camera.
         if (_video is not null) await StopVideoAsync();
         CameraError = "";
         CameraState = "Connecting...";
@@ -397,8 +524,8 @@ public partial class TelescopeSession
         {
             try { await camera.DisposeAsync(); } catch (Exception) { }
             CameraState = "Not connected";
-            ReportCameraProblem($"The camera didn't connect: {e.Message}");
-            return;
+            ReportCameraProblem($"The camera didn't connect: {e.Message}", quiet);
+            return false;
         }
 
         _camera = camera;
@@ -418,10 +545,33 @@ public partial class TelescopeSession
         UpdateDarkState();
         string pixel = info.PixelUm is { } um ? $", {um:0.##} µm pixels" : ", pixel size not given";
         AddLog($"Camera connected: {camera.Description} ({info.W}×{info.H}, {info.LayoutText}{pixel}).");
+        return true;
     }
 
+    /// <summary>Turns the camera off, whichever way it is in use; it stays off when the server starts again.</summary>
     [RelayCommand]
     public async Task DisconnectCameraAsync()
+    {
+        await _cameraSwitch.WaitAsync();
+        try
+        {
+            await ReleaseDeepSkyCameraAsync();
+            if (_video is not null) await StopVideoAsync();
+            MarkCameraOff();
+        }
+        finally
+        {
+            _cameraSwitch.Release();
+        }
+        if (_settings.CameraOn)
+        {
+            _settings.CameraOn = false;
+            _settings.Save();
+        }
+    }
+
+    /// <summary>Lets go of the camera's deep-sky connection (stopping the stack), e.g. for video.</summary>
+    private async Task ReleaseDeepSkyCameraAsync()
     {
         _darkCts?.Cancel();
         await StopCaptureAsync();
@@ -843,7 +993,8 @@ public partial class TelescopeSession
     /// <summary>Stops the camera when the telescope's session ends.</summary>
     private async Task ShutdownCameraAsync()
     {
+        // Lets go without turning the camera off: it connects again when the server starts.
         if (_camera is null && _captureTask is null) return;
-        await DisconnectCameraAsync();
+        await ReleaseDeepSkyCameraAsync();
     }
 }

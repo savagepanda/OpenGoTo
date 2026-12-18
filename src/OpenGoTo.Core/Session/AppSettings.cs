@@ -76,13 +76,17 @@ public enum CameraKind
     Alpaca = 3,
     /// <summary>Find the camera: a ZWO camera plugged in, else an Alpaca camera on the network.</summary>
     Auto = 4,
+    /// <summary>A USB video camera (<see cref="AppSettings.VideoDevice"/>): Planets and Daytime only.</summary>
+    Video = 5,
 }
 
-/// <summary>What the Camera page does: live stacking of faint things, or planetary video.</summary>
+/// <summary>What the Camera page does with the camera: live stacking of faint things, planetary video, or a daytime live view.</summary>
 public enum CameraMode
 {
     DeepSky = 0,
     Planets = 1,
+    /// <summary>Video with the brightness and colour set by themselves: boats, birds, a distant hillside.</summary>
+    Daytime = 2,
 }
 
 /// <summary>The size steps of the Sky view's map, smallest first.</summary>
@@ -242,10 +246,13 @@ public sealed class AppSettings
     /// <summary>Start a new stack after a GoTo.</summary>
     public bool ResetStackOnSlew { get; set; } = true;
 
-    /// <summary>Deep sky (live stacking) or planets (video).</summary>
+    /// <summary>Deep sky (live stacking), planets (video) or daytime (video, set by itself).</summary>
     public CameraMode CameraMode { get; set; } = CameraMode.DeepSky;
 
-    /// <summary>The video camera for planets: its stable id, or "simulator"; empty for none.</summary>
+    /// <summary>Whether the camera was connected: it connects again when the server starts.</summary>
+    public bool CameraOn { get; set; }
+
+    /// <summary>The USB video camera (<see cref="CameraKind.Video"/>): its stable id, or "simulator"; empty for none.</summary>
     public string VideoDevice { get; set; } = "";
 
     /// <summary>The video mode last used, as <c>VideoMode.Key</c> (e.g. "1920x1080-Mjpg-60").</summary>

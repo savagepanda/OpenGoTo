@@ -91,7 +91,9 @@ public sealed record DeskCamera(
     string? Layout, bool CameraMadeColour, double? ExposureMinSec, double? ExposureMaxSec, int? GainMin, int? GainMax, int? GainDefault,
     IReadOnlyList<DeskCameraBin> Bins, double? DriverPixelUm, double? EffectivePixelUm, bool AscomAvailable,
     // Planetary video (the live view comes from camera/live, the result from camera/planet).
-    string Mode, DeskVideo Video);
+    string Mode, DeskVideo Video,
+    // The one camera, whichever mode uses it: on, its name, and whether it is connecting or switching modes.
+    bool On, string Name, bool Busy);
 
 /// <summary>Planetary video: the stream, the planet in view, a recording, and the last result.</summary>
 public sealed record DeskVideo(
@@ -102,7 +104,9 @@ public sealed record DeskVideo(
     bool Recording, double Progress, int Graded, int Kept, int Skipped, int? CropSize,
     int ClipSec, double KeepPercent, bool SaveClip, long? ClipBytes, bool CorrectDispersion,
     int PlanetSeq, bool HasPlanet, string PlanetSummary,
-    double SharpenAmount, double SharpenFine, double SharpenMedium, double SharpenCoarse, string? Planet);
+    double SharpenAmount, double SharpenFine, double SharpenMedium, double SharpenCoarse, string? Planet,
+    // Daytime: the exposure and gain it set by itself.
+    double? DayExposureMs, int? DayGain);
 
 /// <summary>A video mode the camera offers: its key (for the setting) and how it reads.</summary>
 public sealed record DeskVideoMode(string Key, string Text);
