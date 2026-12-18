@@ -535,9 +535,18 @@ public static class VideoPixels
     }
 
     /// <summary>A 1/8-scale grey picture (the mean luma of each 8×8 block) of a YUY2 or NV12 frame: Y is all it reads.</summary>
-    public static BytePicture LumaThumbnail(ReadOnlySpan<byte> src, int w, int h, bool yuy2)
+    public static BytePicture LumaThumbnail(ReadOnlySpan<byte> src, int w, int h, bool yuy2) =>
+        BlockMeans(src, w, h, yuy2 ? 2 : 1, limitedRange: true);
+
+    /// <summary>
+    /// A 1/8-scale grey picture of a raw 8-bit frame (mono, or a Bayer mosaic): the mean of each 8×8 block,
+    /// which takes in all the colours of a mosaic alike.
+    /// </summary>
+    public static BytePicture RawThumbnail(ReadOnlySpan<byte> src, int w, int h) => BlockMeans(src, w, h, 1, limitedRange: false);
+
+    private static BytePicture BlockMeans(ReadOnlySpan<byte> src, int w, int h, int step, bool limitedRange)
     {
-        int tw = (w + 7) / 8, th = (h + 7) / 8, step = yuy2 ? 2 : 1;
+        int tw = (w + 7) / 8, th = (h + 7) / 8;
         var thumb = new byte[tw * th];
         for (int ty = 0; ty < th; ty++)
             for (int tx = 0; tx < tw; tx++)
@@ -546,11 +555,70 @@ public static class VideoPixels
                 for (int y = ty * 8; y < Math.Min(h, ty * 8 + 8); y++)
                     for (int x = tx * 8; x < Math.Min(w, tx * 8 + 8); x++, n++)
                         sum += src[(y * w + x) * step];
+                double mean = sum / (double)n;
                 // Limited range (16-235) to full.
-                thumb[ty * tw + tx] = (byte)Math.Clamp((int)Math.Round((sum / (double)n - 16) * 255 / 219), 0, 255);
+                if (limitedRange) mean = (mean - 16) * 255 / 219;
+                thumb[ty * tw + tx] = (byte)Math.Clamp((int)Math.Round(mean), 0, 255);
             }
         return new BytePicture(thumb, tw, th, 1);
     }
+
+    /// <summary>A mono 8-bit frame as RGB (grey), for <paramref name="rect"/> (all when null).</summary>
+    public static BytePicture MonoToRgb(ReadOnlySpan<byte> src, int w, int h, PixelRect? rect = null)
+    {
+        var r = (rect ?? new PixelRect(0, 0, w, h)).ClampTo(w, h);
+        var rgb = new byte[r.W * r.H * 3];
+        for (int y = 0; y < r.H; y++)
+        {
+            int row = (r.Y + y) * w + r.X, o = y * r.W * 3;
+            for (int x = 0; x < r.W; x++, o += 3) rgb[o] = rgb[o + 1] = rgb[o + 2] = src[row + x];
+        }
+        return new BytePicture(rgb, r.W, r.H, 3);
+    }
+
+    /// <summary>
+    /// A raw 8-bit Bayer mosaic to RGB at full size, for <paramref name="rect"/> (all when null): each pixel
+    /// keeps its own colour and takes the other two from the nearest pixels of those colours (bilinear).
+    /// At the frame's edges the mosaic is mirrored, which keeps each colour in its place.
+    /// </summary>
+    public static BytePicture BayerToRgb(ReadOnlySpan<byte> src, int w, int h, BayerPattern pattern, PixelRect? rect = null)
+    {
+        var r = (rect ?? new PixelRect(0, 0, w, h)).ClampTo(w, h);
+        var rgb = new byte[r.W * r.H * 3];
+        // The column and row of red within the 2×2 cell; blue is at the other column and row.
+        int rx = pattern is BayerPattern.RGGB or BayerPattern.GBRG ? 0 : 1;
+        int ry = pattern is BayerPattern.RGGB or BayerPattern.GRBG ? 0 : 1;
+        for (int y = 0; y < r.H; y++)
+        {
+            int sy = r.Y + y, up = Mirror(sy - 1, h) * w, down = Mirror(sy + 1, h) * w, row = sy * w;
+            bool redRow = (sy & 1) == ry;
+            int o = y * r.W * 3;
+            for (int x = 0; x < r.W; x++, o += 3)
+            {
+                int sx = r.X + x, left = Mirror(sx - 1, w), right = Mirror(sx + 1, w);
+                bool redColumn = (sx & 1) == rx;
+                int v = src[row + sx];
+                int cross = (src[row + left] + src[row + right] + src[up + sx] + src[down + sx] + 2) >> 2;
+                int corners = (src[up + left] + src[up + right] + src[down + left] + src[down + right] + 2) >> 2;
+                int across = (src[row + left] + src[row + right] + 1) >> 1;
+                int upDown = (src[up + sx] + src[down + sx] + 1) >> 1;
+                (int red, int green, int blue) = (redRow, redColumn) switch
+                {
+                    (true, true) => (v, cross, corners),     // a red pixel
+                    (false, false) => (corners, cross, v),   // a blue pixel
+                    (true, false) => (across, v, upDown),    // green, between reds
+                    _ => (upDown, v, across),                // green, between blues
+                };
+                rgb[o] = (byte)red;
+                rgb[o + 1] = (byte)green;
+                rgb[o + 2] = (byte)blue;
+            }
+        }
+        return new BytePicture(rgb, r.W, r.H, 3);
+    }
+
+    /// <summary>A row or column index reflected back inside 0..n-1 (n ≥ 2), keeping its parity.</summary>
+    private static int Mirror(int i, int n) => i < 0 ? -i : i >= n ? 2 * n - 2 - i : i;
 
     private static void Put(byte[] rgb, int o, int y, int u, int v)
     {

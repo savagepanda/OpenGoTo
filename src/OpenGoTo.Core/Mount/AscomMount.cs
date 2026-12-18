@@ -57,6 +57,9 @@ public sealed class AscomMount : IMount
     public static AscomMount ForDriver(string progId, Func<ObserverLocation> site, Func<DateTime>? clock = null)
     {
         if (!OperatingSystem.IsWindows()) throw new PlatformNotSupportedException("ASCOM drivers need Windows.");
+        if (AscomInProcCheck.WouldCrash(progId))
+            throw new InvalidOperationException(AscomInProcCheck.Message($"The mount's driver ({progId})") +
+                " Use the mount's ASCOM Alpaca connection instead, if it has one.");
 #pragma warning disable CA1416 // checked above; the analyser doesn't follow the check into the lambda
         return new AscomMount(() => new ASCOM.Com.DriverAccess.Telescope(progId), $"ASCOM driver {progId}", isCom: true, site, clock);
 #pragma warning restore CA1416

@@ -4,7 +4,7 @@
 // Uses desk.js's helpers ($, api, command, setValues, S...). Copes with S.camera missing (the demo has no server).
 
 const cameraPage = (() => {
-  let shownSeq = -1, devices = null, finding = false, binKey = "", driverKey = "", foundKey = "";
+  let shownSeq = -1, devices = null, finding = false, binKey = "", driverKey = "", foundKey = "", otherOpened = false;
   let liveUrl = "", zoom = false, planetShown = -1, videoDevices = null, findingVideo = false, videoDeviceKey = "", videoModeKey = "";
 
   const frameUrl = seq => `api/desk/camera/frame?k=${encodeURIComponent(KEY)}&seq=${seq}`;
@@ -66,7 +66,7 @@ const cameraPage = (() => {
         img.src = frameUrl(c.frameSeq);
       }
     }
-    setText("camEmpty", !c.connected ? "No picture yet. Choose a camera below and connect it, then press Start."
+    setText("camEmpty", !c.connected ? "No picture yet. Press Connect camera below, then Start."
       : c.stacking ? "Waiting for the first frame…" : "No picture yet. Press Start.");
     setText("camStatus", statusLine(c));
     $("camProblem").hidden = !c.problem;
@@ -104,13 +104,16 @@ const cameraPage = (() => {
     setVal($("camBlack"), st.stretchBlackClip);
     setVal($("camSat"), st.stretchSaturation);
 
-    // Camera
-    setVal($("camKind"), c.kind);
-    const ascom = c.kind === "AscomDriver", alpaca = c.kind === "Alpaca";
+    // Camera: Connect finds it; the other kinds wait under "Other cameras" (open when one of them is chosen).
+    const kind = c.kind === "None" ? "Auto" : c.kind;
+    setVal($("camKind"), kind);
+    if (kind !== "Auto" && !otherOpened) { otherOpened = true; $("camOther").open = true; }
+    setText("camKindNote", kind === "Auto" ? "Connect looks for a ZWO camera, then an Alpaca camera on the network" : "");
+    const ascom = kind === "AscomDriver", alpaca = kind === "Alpaca";
     document.querySelectorAll("#camOn .cam-ascom").forEach(el => el.classList.toggle("cam-hide", !ascom));
     document.querySelectorAll("#camOn .cam-alpaca").forEach(el => el.classList.toggle("cam-hide", !alpaca));
     if ((ascom || alpaca) && !devices && !finding) findDevices();
-    const drivers = (devices ? devices.ascom : []).map(d => [d.progId, d.name]);
+    const drivers = (devices ? devices.ascom : []).map(d => [d.progId, d.name + (d.cantRun ? " (can't run here)" : "")]);
     if (st.ascomDriver && !drivers.some(d => d[0] === st.ascomDriver)) drivers.unshift([st.ascomDriver, st.ascomDriver]);
     if (!drivers.length) drivers.push(["", finding ? "Looking…" : "No ASCOM camera drivers found"]);
     const dk = JSON.stringify(drivers);
@@ -128,11 +131,14 @@ const cameraPage = (() => {
     setVal($("camReducer"), st.reducer);
     setVal($("camPixel"), st.pixelSizeUm > 0 ? st.pixelSizeUm : "");
     $("camPixel").placeholder = c.driverPixelUm != null ? String(c.driverPixelUm) : c.connected ? "not given" : "";
-    setText("camPixelNote", c.connected && c.driverPixelUm == null && !(st.pixelSizeUm > 0)
-      ? "µm: the driver doesn't say. Look up the sensor (e.g. 2.9 for an IMX585) and enter it here."
-      : "µm; only if the driver's is wrong or missing");
-    setText("camDesc", c.connected ? c.description : "");
-    $("camConnect").disabled = c.kind === "None" || busy;
+    const pixelMissing = c.connected && c.driverPixelUm == null && !(st.pixelSizeUm > 0);
+    setText("camPixelNote", pixelMissing
+      ? "µm: the camera doesn't say. Look up the sensor (e.g. 2.9 for an IMX585) and enter it here."
+      : "µm; only if the camera's is wrong");
+    // The pixel size only matters when the camera doesn't give it (or one was typed in to fix it).
+    document.querySelectorAll("#camOn .cam-pixel").forEach(el => el.classList.toggle("cam-hide", !pixelMissing && !(st.pixelSizeUm > 0)));
+    setText("camDesc", c.connected ? c.description : c.state === "Looking for the camera..." || c.state === "Connecting..." ? c.state : "");
+    $("camConnect").disabled = busy || c.state === "Looking for the camera..." || c.state === "Connecting...";
     setText("camConnect", c.connected ? "Reconnect" : "Connect camera");
     $("camDisconnect").disabled = !c.connected;
     setText("camLayout", !c.connected ? "" : c.cameraMadeColour
@@ -177,7 +183,7 @@ const cameraPage = (() => {
     if (v.modeFps && v.fps > 0 && v.fps < v.modeFps * 0.8)
       w.push(`The camera sends ${Math.round(v.fps)} fps of ${Math.round(v.modeFps)}: ` + (v.exposureMs > 1000 / v.modeFps
         ? "the exposure is longer than a frame lasts."
-        : "USB or this computer can't keep up; a smaller mode" + (/-Mjpg-/.test(v.modeNow || "") ? "" : " or an MJPG one") + " helps."));
+        : "USB or this computer can't keep up; a smaller mode" + (/-(Yuy2|Nv12)-/.test(v.modeNow || "") ? " or an MJPG one" : "") + " helps."));
     return w;
   }
 

@@ -245,25 +245,30 @@
             <label for="camSat">Colour</label><input id="camSat" type="range" min="0" max="3" step="0.05"><span></span>
           </div>
           <h3>Camera</h3>
-          <div class="form">
-            <label for="camKind">Camera</label>
-            <select id="camKind">
-              <option value="None">None</option>
-              <option value="Simulator">Simulator</option>
-              <option value="AscomDriver">ASCOM driver (Windows)</option>
-              <option value="Alpaca">ASCOM Alpaca (network)</option>
-            </select><span id="camDesc" class="muted small"></span>
-            <label for="camDriver" class="cam-ascom">Driver</label><select id="camDriver" class="cam-ascom"></select><span class="muted small cam-ascom" id="camAscomNote"></span>
-            <label for="camFound" class="cam-alpaca">Found</label><select id="camFound" class="cam-alpaca"></select><span class="cam-alpaca"><button id="camFind">Find</button></span>
-            <label for="camHost" class="cam-alpaca">Address</label><input id="camHost" type="text" class="cam-alpaca"><span class="muted small cam-alpaca">host or IP</span>
-            <label for="camPort" class="cam-alpaca">Port</label><input id="camPort" type="number" min="1" max="65535" class="cam-alpaca"><span class="muted small cam-alpaca">usually 11111</span>
-            <label for="camDevice" class="cam-alpaca">Device</label><input id="camDevice" type="number" min="0" max="99" class="cam-alpaca"><span class="muted small cam-alpaca">0 unless the server has several cameras</span>
-            <label for="camReducer">Reducer</label><input id="camReducer" type="number" min="0.2" max="3" step="0.01"><span class="muted small">0.63 for the usual SCT reducer, 1 for none</span>
-            <label for="camPixel">Pixel size</label><input id="camPixel" type="number" min="0" max="30" step="0.01"><span id="camPixelNote" class="muted small">µm; only if the driver's is wrong or missing</span>
-          </div>
-          <div class="row"><button id="camConnect" class="primary">Connect camera</button><button id="camDisconnect">Disconnect</button></div>
+          <div class="row"><button id="camConnect" class="primary">Connect camera</button><button id="camDisconnect">Disconnect</button><span id="camDesc" class="muted small"></span></div>
           <p id="camLayout" class="muted small"></p>
           <p id="camError" class="small err" hidden></p>
+          <div class="form">
+            <label for="camReducer">Reducer</label><input id="camReducer" type="number" min="0.2" max="3" step="0.01"><span class="muted small">0.63 for the usual SCT reducer, 1 for none</span>
+            <label for="camPixel" class="cam-pixel">Pixel size</label><input id="camPixel" type="number" min="0" max="30" step="0.01" class="cam-pixel"><span id="camPixelNote" class="muted small cam-pixel">µm; only if the driver's is wrong or missing</span>
+          </div>
+          <details id="camOther" class="cam-other">
+            <summary>Other cameras</summary>
+            <div class="form">
+              <label for="camKind">Camera</label>
+              <select id="camKind">
+                <option value="Auto">Find automatically (ZWO, Alpaca)</option>
+                <option value="Simulator">Simulator</option>
+                <option value="AscomDriver">ASCOM driver (Windows)</option>
+                <option value="Alpaca">ASCOM Alpaca (network)</option>
+              </select><span id="camKindNote" class="muted small"></span>
+              <label for="camDriver" class="cam-ascom">Driver</label><select id="camDriver" class="cam-ascom"></select><span class="muted small cam-ascom" id="camAscomNote"></span>
+              <label for="camFound" class="cam-alpaca">Found</label><select id="camFound" class="cam-alpaca"></select><span class="cam-alpaca"><button id="camFind">Find</button></span>
+              <label for="camHost" class="cam-alpaca">Address</label><input id="camHost" type="text" class="cam-alpaca"><span class="muted small cam-alpaca">host or IP</span>
+              <label for="camPort" class="cam-alpaca">Port</label><input id="camPort" type="number" min="1" max="65535" class="cam-alpaca"><span class="muted small cam-alpaca">usually 11111</span>
+              <label for="camDevice" class="cam-alpaca">Device</label><input id="camDevice" type="number" min="0" max="99" class="cam-alpaca"><span class="muted small cam-alpaca">0 unless the server has several cameras</span>
+            </div>
+          </details>
           </div>
           <div id="camPlanets" hidden>
             <div id="vidView" class="cam-view">

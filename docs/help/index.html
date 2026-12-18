@@ -276,10 +276,11 @@
 <article id="camera" data-keywords="camera live stacking stack astrophotography photo picture deep sky galaxy nebula dark darks fits siril exposure gain bin binning reducer pixel size ascom alpaca zwo svbony uvc eyepiece camera light pollution gradient stretch">
   <h2>Camera (live stacking)</h2>
   <p class="summary">Put a camera on the telescope and watch galaxies and nebulae build up on the screen: OpenGoTo takes short exposures one after another, lines them up and averages them.</p>
-  <p>Open <b>Camera</b> in the header (in the browser). Choose the camera, press <b>Connect camera</b>, then <b>Start</b>. Each frame is lined up on the stars of the first, so the mount's small tracking errors and an alt-az mount's slow turning of the field don't smear the picture. The longer it runs, the smoother and deeper it gets.</p>
+  <p>Open <b>Camera</b> in the header (in the browser). Press <b>Connect camera</b>, then <b>Start</b>. Each frame is lined up on the stars of the first, so the mount's small tracking errors and an alt-az mount's slow turning of the field don't smear the picture. The longer it runs, the smoother and deeper it gets.</p>
   <h3>Connecting a camera</h3>
+  <p><b>Connect camera</b> finds the camera by itself: a ZWO ASI camera plugged into the server PC, else an ASCOM Alpaca camera on the network. ZWO cameras are read through ZWO's own camera library: on Windows, install ZWO's camera driver and its ASCOM driver (from zwoastro.com, Software), which brings the library; on Linux, ZWO's SDK or INDI's <code>libasi</code>. If something goes wrong, a message says what. For other cameras, open <b>Other cameras</b>:</p>
   <ul>
-    <li><b>ASCOM driver</b> (Windows): any astronomy camera with an ASCOM driver installed on the server PC (ZWO, QHY, Svbony, Player One, and cheap eyepiece cameras that come with an ASCOM driver). It needs the free ASCOM Platform from ascom-standards.org.</li>
+    <li><b>ASCOM driver</b> (Windows): an astronomy camera with an ASCOM driver installed on the server PC (QHY, Svbony, Player One, and cheap eyepiece cameras that come with an ASCOM driver). It needs the free ASCOM Platform from ascom-standards.org. Some drivers, ZWO's among them, are older .NET Framework ones that can't run inside OpenGoTo: the list marks them "can't run here". For a ZWO camera, OpenGoTo uses ZWO's library instead.</li>
     <li><b>ASCOM Alpaca</b>: a camera served on the network, e.g. by ASCOM Remote or a camera with Alpaca built in. Press <b>Find</b>, or enter the address, port (usually 11111) and device number.</li>
     <li><b>Simulator</b>: a made-up camera that photographs the real sky where the telescope points, for trying it out indoors.</li>
   </ul>
@@ -312,7 +313,7 @@
   <p>USB "telescope cameras" that send finished 8-bit colour pictures (the status says "colour made by the camera") stack too, but the result is noisier than from a raw astronomy camera, and darks help less, because the camera's own processing changes from frame to frame. Their ASCOM drivers often stop well short of the exposure they advertise: the Exposure note shows the camera's real limit. For planets, use the same camera as a video camera: see <a href="#planets">Planets</a>.</p>
 </article>
 
-<article id="planets" data-keywords="planets planet planetary video lucky imaging jupiter saturn mars webcam uvc usb camera record stack sharpen wavelet registax autostakkert ser png dispersion fps gain exposure">
+<article id="planets" data-keywords="planets planet planetary video lucky imaging jupiter saturn mars webcam uvc usb camera zwo asi raw8 bayer record stack sharpen wavelet registax autostakkert ser png dispersion fps gain exposure">
   <h2>Planets (video)</h2>
   <p class="summary">Photograph Jupiter, Saturn and Mars in detail: record a minute of video, and OpenGoTo keeps the sharpest frames, lines them up and stacks them.</p>
   <p>The air blurs a planet differently from moment to moment, so in most frames of a video the planet is soft, but in a few it is sharp. This is <b>lucky imaging</b>: grade every frame, keep the sharpest few percent, and average them so the noise goes too.</p>
@@ -320,6 +321,7 @@
   <h3>The camera</h3>
   <ul>
     <li>Any USB video camera that works as a webcam (UVC), such as the cheap eyepiece cameras, works directly: OpenGoTo reads its video itself, on Windows and on Linux (a Raspberry Pi too). macOS isn't supported yet.</li>
+    <li><b>ZWO ASI cameras</b> are read through ZWO's own camera library, which OpenGoTo doesn't include. On Windows, install ZWO's camera driver and its ASCOM driver (from zwoastro.com, Software); the ASCOM driver brings the library. On Linux, install ZWO's SDK or INDI's <code>libasi</code> (it includes the USB rules that let OpenGoTo open the camera). The camera then appears in the list by its name. Its modes are raw 8-bit (RAW8): the whole sensor, then smaller sizes cut from its middle, which run faster. Their frame rates are estimates: the status line shows what the camera really sends.</li>
     <li>One program at a time can use the camera: close other camera apps, and its ASCOM driver, first. Deep sky and Planets don't use a camera at the same time.</li>
     <li><b>Mode</b>: the camera's picture sizes, formats and frame rates. The largest size it sends at 30 fps or more is usually best. Some cameras shrink the whole sensor to make a smaller size instead of cutting the middle out, which loses detail: if the page says "This mode shrinks the picture", choose a larger size. That check needs the <b>Pixel size</b> (look up the sensor) and a planet selected in the sky.</li>
     <li>On Linux the user running OpenGoTo must be in the <code>video</code> group (<code>sudo usermod -aG video &lt;user&gt;</code>, then log in again or restart the service).</li>

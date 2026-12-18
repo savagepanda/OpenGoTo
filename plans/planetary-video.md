@@ -31,8 +31,9 @@ Constraints found:
 - This plan **builds on `camera-live-stacking.md`**. It needs that plan's `JpegEncoder` and `FitsWriter`
   from step 2, and the Camera page, `CameraApi`, `DeskCamera` and motion
   handling from steps 4–5. Do it after that plan, or move those pieces forward first.
-- ZWO cameras such as the ASI585MC aren't UVC. Planetary video with them needs ZWO's SDK, which stays
-  under "Later" in both plans.
+- ZWO cameras such as the ASI585MC aren't UVC. Planetary video with them needs ZWO's SDK: since added
+  as `ZwoSource` (raw 8-bit video through ASICamera2, loaded from ZWO's ASCOM driver on Windows or
+  libASICamera2 on Linux, not shipped), with RAW8 Bayer and mono formats debayered in `VideoPixels`.
 
 ## Design
 

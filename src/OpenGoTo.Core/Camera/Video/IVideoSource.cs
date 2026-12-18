@@ -1,6 +1,7 @@
 using System.Buffers;
 using System.Globalization;
 using System.Threading.Channels;
+using OpenGoTo.Core.Imaging;
 
 namespace OpenGoTo.Core.Camera.Video;
 
@@ -13,12 +14,48 @@ public enum VideoFormat
     Yuy2,
     /// <summary>Uncompressed 4:2:0: a Y plane, then U and V interleaved at half resolution.</summary>
     Nv12,
+    /// <summary>A mono astronomy camera's 8-bit pixels, one byte each.</summary>
+    Mono8,
+    /// <summary>A colour astronomy camera's raw 8-bit pixels behind its Bayer filter, the top-left cell R G / G B.</summary>
+    Rggb8,
+    /// <summary>Raw 8-bit Bayer, the top-left cell B G / G R.</summary>
+    Bggr8,
+    /// <summary>Raw 8-bit Bayer, the top-left cell G R / B G.</summary>
+    Grbg8,
+    /// <summary>Raw 8-bit Bayer, the top-left cell G B / R G.</summary>
+    Gbrg8,
+}
+
+/// <summary>What the formats are.</summary>
+public static class VideoFormats
+{
+    /// <summary>The Bayer pattern of a raw colour format; null for the others.</summary>
+    public static BayerPattern? Bayer(this VideoFormat f) => f switch
+    {
+        VideoFormat.Rggb8 => BayerPattern.RGGB,
+        VideoFormat.Bggr8 => BayerPattern.BGGR,
+        VideoFormat.Grbg8 => BayerPattern.GRBG,
+        VideoFormat.Gbrg8 => BayerPattern.GBRG,
+        _ => null,
+    };
+
+    /// <summary>The raw 8-bit format for a sensor with this Bayer pattern.</summary>
+    public static VideoFormat Raw8(BayerPattern p) => p switch
+    {
+        BayerPattern.RGGB => VideoFormat.Rggb8,
+        BayerPattern.BGGR => VideoFormat.Bggr8,
+        BayerPattern.GRBG => VideoFormat.Grbg8,
+        _ => VideoFormat.Gbrg8,
+    };
+
+    /// <summary>The name shown in the list of modes: RAW8 for every Bayer pattern.</summary>
+    public static string Label(this VideoFormat f) => f.Bayer() is null ? f.ToString().ToUpperInvariant() : "RAW8";
 }
 
 /// <summary>A size, format and frame rate the camera offers.</summary>
 public sealed record VideoMode(int W, int H, VideoFormat Format, double Fps)
 {
-    public string Text => string.Create(CultureInfo.InvariantCulture, $"{W}×{H} {Format.ToString().ToUpperInvariant()} {Fps:0.#} fps");
+    public string Text => string.Create(CultureInfo.InvariantCulture, $"{W}×{H} {Format.Label()} {Fps:0.#} fps");
 
     /// <summary>How the mode is saved in the settings, e.g. "1920x1080-Mjpg-60".</summary>
     public string Key => string.Create(CultureInfo.InvariantCulture, $"{W}x{H}-{Format}-{Fps:0.###}");
@@ -72,7 +109,7 @@ public sealed class VideoFrame : IDisposable
     }
 }
 
-/// <summary>A camera that streams video: a USB (UVC) camera, or the simulator.</summary>
+/// <summary>A camera that streams video: a USB (UVC) camera, a ZWO camera, or the simulator.</summary>
 public interface IVideoSource : IAsyncDisposable
 {
     string Description { get; }

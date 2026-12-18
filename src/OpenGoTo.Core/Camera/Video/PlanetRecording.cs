@@ -16,7 +16,8 @@ public static class FramePictures
     {
         VideoFormat.Mjpg => JpegDecoder.Thumbnail(f.Data),
         VideoFormat.Yuy2 => VideoPixels.LumaThumbnail(f.Data, f.W, f.H, yuy2: true),
-        _ => VideoPixels.LumaThumbnail(f.Data, f.W, f.H, yuy2: false),
+        VideoFormat.Nv12 => VideoPixels.LumaThumbnail(f.Data, f.W, f.H, yuy2: false),
+        _ => VideoPixels.RawThumbnail(f.Data, f.W, f.H),
     };
 
     /// <summary>The box <paramref name="rect"/> of the frame in RGB (cut to fit the frame).</summary>
@@ -24,7 +25,9 @@ public static class FramePictures
     {
         VideoFormat.Mjpg => JpegDecoder.DecodeRegion(f.Data, rect),
         VideoFormat.Yuy2 => VideoPixels.Yuy2ToRgb(f.Data, f.W, f.H, rect),
-        _ => VideoPixels.Nv12ToRgb(f.Data, f.W, f.H, rect),
+        VideoFormat.Nv12 => VideoPixels.Nv12ToRgb(f.Data, f.W, f.H, rect),
+        VideoFormat.Mono8 => VideoPixels.MonoToRgb(f.Data, f.W, f.H, rect),
+        _ => VideoPixels.BayerToRgb(f.Data, f.W, f.H, f.Format.Bayer()!.Value, rect),
     };
 
     /// <summary>The frame (or a box of it) as a JPEG: an MJPG frame as it came, when whole.</summary>

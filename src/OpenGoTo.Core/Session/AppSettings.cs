@@ -74,6 +74,8 @@ public enum CameraKind
     Simulator = 1,
     AscomDriver = 2,
     Alpaca = 3,
+    /// <summary>Find the camera: a ZWO camera plugged in, else an Alpaca camera on the network.</summary>
+    Auto = 4,
 }
 
 /// <summary>What the Camera page does: live stacking of faint things, or planetary video.</summary>
@@ -199,7 +201,7 @@ public sealed class AppSettings
     public double FollowMaxRateDegPerSec { get; set; } = FollowLimits.DefaultMaxRateDegPerSec;
 
     /// <summary>The camera for live stacking.</summary>
-    public CameraKind CameraConnection { get; set; } = CameraKind.None;
+    public CameraKind CameraConnection { get; set; } = CameraKind.Auto;
 
     /// <summary>ProgID of the ASCOM camera driver last used.</summary>
     public string CameraAscomDriver { get; set; } = "";

@@ -39,6 +39,8 @@ public sealed class AscomCamera : ICamera
     public static AscomCamera ForDriver(string progId)
     {
         if (!OperatingSystem.IsWindows()) throw new PlatformNotSupportedException("ASCOM camera drivers need Windows. Use an Alpaca camera on other systems.");
+        if (AscomInProcCheck.WouldCrash(progId))
+            throw new InvalidOperationException(AscomInProcCheck.Message($"The camera's driver ({progId})"));
 #pragma warning disable CA1416 // checked above
         return new AscomCamera(() => new ASCOM.Com.DriverAccess.Camera(progId), $"ASCOM driver {progId}", isCom: true);
 #pragma warning restore CA1416

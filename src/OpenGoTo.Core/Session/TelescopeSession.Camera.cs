@@ -5,7 +5,9 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using OpenGoTo.Core.Astronomy;
 using OpenGoTo.Core.Camera;
+using OpenGoTo.Core.Camera.Video;
 using OpenGoTo.Core.Imaging;
+using OpenGoTo.Core.Mount;
 using OpenGoTo.Core.Optics;
 
 namespace OpenGoTo.Core.Session;
@@ -274,31 +276,108 @@ public partial class TelescopeSession
 
     // --- connecting ----------------------------------------------------------------------------
 
+    /// <summary>The ZWO SDK the session uses (tests set their own); ZWO's library when null.</summary>
+    public IAsiApi? AsiApi { get; set; }
+
     [RelayCommand]
     private async Task ConnectCameraAsync()
     {
-        ICamera camera;
+        if (_cameraConnecting) return;
+        _cameraConnecting = true;
         try
         {
-            camera = _settings.CameraConnection switch
+            CameraError = "";
+            CameraState = "Looking for the camera...";
+            ICamera camera;
+            try
             {
-                CameraKind.Simulator => NewSimulatedCamera(),
-                CameraKind.AscomDriver => string.IsNullOrWhiteSpace(_settings.CameraAscomDriver)
-                    ? throw new InvalidOperationException("Choose the camera's ASCOM driver first.")
-                    : AscomCamera.ForDriver(_settings.CameraAscomDriver),
-                CameraKind.Alpaca => string.IsNullOrWhiteSpace(_settings.CameraHost)
-                    ? throw new InvalidOperationException("Enter the Alpaca camera's address first.")
-                    : AscomCamera.ForAlpaca(_settings.CameraHost, _settings.CameraPort, _settings.CameraDevice),
-                _ => throw new InvalidOperationException("Choose a camera first."),
-            };
+                camera = await CreateCameraAsync();
+            }
+            catch (Exception e) when (e is InvalidOperationException or PlatformNotSupportedException or IOException)
+            {
+                CameraState = "Not connected";
+                ReportCameraProblem(e.Message);
+                return;
+            }
+            await UseCameraAsync(camera);
         }
-        catch (Exception e) when (e is InvalidOperationException or PlatformNotSupportedException)
+        finally
         {
-            CameraError = e.Message;
-            AddLog(e.Message, isError: true);
-            return;
+            _cameraConnecting = false;
         }
-        await UseCameraAsync(camera);
+    }
+
+    private bool _cameraConnecting;
+
+    private async Task<ICamera> CreateCameraAsync()
+    {
+        switch (_settings.CameraConnection)
+        {
+            case CameraKind.Simulator:
+                return NewSimulatedCamera();
+            case CameraKind.AscomDriver:
+            {
+                string driver = _settings.CameraAscomDriver;
+                if (string.IsNullOrWhiteSpace(driver)) throw new InvalidOperationException("Choose the camera's ASCOM driver first.");
+                // ZWO's ASCOM driver can't be loaded here (it would close the server), but its camera can be
+                // reached through ZWO's own library instead: use that, and next time just find it.
+                if (AscomInProcCheck.WouldCrash(driver))
+                {
+                    if (await Task.Run(() => ZwoCamera.List(AsiApi)) is { Count: > 0 } zwo)
+                    {
+                        AddLog($"{driver} can't run inside OpenGoTo, so the camera is reached through ZWO's own library instead.");
+                        CameraConnection = CameraKind.Auto;
+                        return new ZwoCamera(zwo[0].Id, AsiApi);
+                    }
+                    throw new InvalidOperationException(AscomInProcCheck.Message($"The camera's driver ({driver})") +
+                        " If it is a ZWO camera, plug it in and choose Find automatically.");
+                }
+                return AscomCamera.ForDriver(driver);
+            }
+            case CameraKind.Alpaca:
+                return string.IsNullOrWhiteSpace(_settings.CameraHost)
+                    ? throw new InvalidOperationException("Enter the Alpaca camera's address first.")
+                    : AscomCamera.ForAlpaca(_settings.CameraHost, _settings.CameraPort, _settings.CameraDevice);
+            default:
+                return await FindCameraAsync();
+        }
+    }
+
+    /// <summary>One click: a ZWO camera plugged in, else the first Alpaca camera on the network.</summary>
+    private async Task<ICamera> FindCameraAsync()
+    {
+        var api = AsiApi ?? await Task.Run(() => AsiSdk.Shared);
+        if (api is not null && await Task.Run(() => ZwoCamera.List(api)) is { Count: > 0 } zwo)
+        {
+            if (zwo.Count > 1) AddLog($"{zwo.Count} ZWO cameras are plugged in: using {zwo[0].Name}.");
+            return new ZwoCamera(zwo[0].Id, api);
+        }
+        IReadOnlyList<AlpacaCameraInfo> alpaca = [];
+        try
+        {
+            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+            alpaca = await AscomCamera.DiscoverAlpacaAsync(cts.Token);
+        }
+        catch (Exception e) when (e is not OutOfMemoryException)
+        {
+            // Nothing on the network, or no network.
+        }
+        if (alpaca.Count > 0)
+        {
+            var a = alpaca[0];
+            return AscomCamera.ForAlpaca(a.Host, a.Port, a.DeviceNumber);
+        }
+        throw new IOException("No camera was found. Check that it is plugged in (and powered, for a cooled camera). " +
+            (api is null ? ZwoSource.MissingLibraryMessage + " " : "") +
+            "For a camera of another brand, choose it under Other cameras.");
+    }
+
+    /// <summary>Shows why the camera didn't connect: on the page, in the log, and in a dialog.</summary>
+    private void ReportCameraProblem(string message)
+    {
+        CameraError = message;
+        AddLog(message, isError: true);
+        _prompt.Notify("Camera", message, PromptStyle.Warning);
     }
 
     /// <summary>Connects to <paramref name="camera"/> and makes it the session's camera (tests pass their own).</summary>
@@ -318,8 +397,7 @@ public partial class TelescopeSession
         {
             try { await camera.DisposeAsync(); } catch (Exception) { }
             CameraState = "Not connected";
-            CameraError = $"The camera didn't connect: {e.Message}";
-            AddLog(CameraError, isError: true);
+            ReportCameraProblem($"The camera didn't connect: {e.Message}");
             return;
         }
 

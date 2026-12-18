@@ -3,6 +3,7 @@ using System.Text;
 using OpenGoTo.Core.Camera;
 using OpenGoTo.Core.Camera.Video;
 using OpenGoTo.Core.Imaging;
+using OpenGoTo.Core.Mount;
 using OpenGoTo.Core.Optics;
 using OpenGoTo.Core.Session;
 
@@ -35,7 +36,8 @@ public static class CameraApi
             catch (Exception e) when (e is not OperationCanceledException) { }
             return Results.Json(new
             {
-                ascom = drivers.Select(d => new { progId = d.ProgId, name = d.Name }),
+                // Drivers that would close the server if loaded (ZWO's, for one) are marked, and refused on Connect.
+                ascom = drivers.Select(d => new { progId = d.ProgId, name = d.Name, cantRun = AscomInProcCheck.WouldCrash(d.ProgId) }),
                 ascomNote = note ?? (OperatingSystem.IsWindows() ? null : "ASCOM drivers need Windows. Use ASCOM Alpaca on other systems."),
                 alpaca = alpaca.Select(a => new { name = a.Name, host = a.Host, port = a.Port, device = a.DeviceNumber }),
             });
