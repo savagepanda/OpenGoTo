@@ -179,7 +179,14 @@ public partial class TelescopeSession
         set { if (SetCameraSetting(value, _settings.VideoMirror, x => _settings.VideoMirror = x)) ForgetLivePicture(); }
     }
 
-    private PictureTurn Turn => new(_settings.VideoRotation, _settings.VideoMirror);
+    /// <summary>Whether the live picture is mirrored top to bottom (a camera upside down in a diagonal).</summary>
+    public bool VideoFlip
+    {
+        get => _settings.VideoFlip;
+        set { if (SetCameraSetting(value, _settings.VideoFlip, x => _settings.VideoFlip = x)) ForgetLivePicture(); }
+    }
+
+    private PictureTurn Turn => new(_settings.VideoRotation, _settings.VideoMirror, _settings.VideoFlip);
 
     /// <summary>The next live picture is made afresh (it is turned differently now).</summary>
     private void ForgetLivePicture()

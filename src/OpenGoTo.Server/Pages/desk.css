@@ -243,6 +243,9 @@ p.err { color: #ff8a80; }
 #drawer.wide .cam-main .cam-view img { max-height: calc(100vh - 330px); width: auto; margin: 0 auto; }
 #drawer.wide #planetView img { max-height: 32vh; }
 #camWide.on { background: #24364d; border-color: var(--accent); }
+.drawer-edge { left: auto; right: 100%; padding: 14px 3px; border-radius: 6px 0 0 6px; border: 1px solid var(--line2); border-right: none; }
+.mirrors { display: flex; flex-wrap: wrap; gap: 2px 14px; }
+.mirrors .check { margin: 0; }
 .cam-modes button.on { background: #24364d; border-color: #4a6a94; }
 .cam-zoom { position: absolute; left: 6px; top: 6px; padding: 2px 8px; opacity: .75; }
 .cam-zoom.on { opacity: 1; background: #24364d; }

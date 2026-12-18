@@ -301,6 +301,7 @@ const cameraPage = (() => {
     $("vidMode").disabled = !v.connected || v.recording;
     setVal($("vidRotate"), String(v.rotation));
     setCheck($("vidMirror"), v.mirror);
+    setCheck($("vidFlip"), v.flip);
     $("vidTurn").disabled = !v.connected;
     setText("vidModeNote", !v.connected ? "" : day ? "a smaller size cut from the middle magnifies more"
       : "the largest size the camera sends at 30 fps or more is usually best");
@@ -352,10 +353,13 @@ const cameraPage = (() => {
     d.style.left = on ? ($("left").classList.contains("collapsed") ? 0 : $("left").offsetWidth) + "px" : "";
     $("camWide").classList.toggle("on", on);
     setText("camWide", on ? "⇥ Collapse" : "⇤ Expand");
+    $("drawerWide").hidden = !isOpen();
+    setText("drawerWide", on ? "›" : "‹");
+    $("drawerWide").title = on ? "Back to the narrow panel beside the sky view" : "Spread the camera over the sky view: the settings beside the picture";
     $("camWide").title = on ? "Back to the narrow panel beside the sky view" : "Spread the camera over the sky view: the settings beside the picture, no scrolling";
     if (changed) sky.resize();
   }
-  $("camWide").onclick = () => { wide = !wide; localStorage.setItem("cmCameraWide", wide ? "1" : "0"); layout(); };
+  $("camWide").onclick = $("drawerWide").onclick = () => { wide = !wide; localStorage.setItem("cmCameraWide", wide ? "1" : "0"); layout(); };
 
   function load() {
     layout();
@@ -410,6 +414,7 @@ const cameraPage = (() => {
   $("vidTurn").onclick = () => { const v = S.camera && S.camera.video; if (v) setValues({ videoRotation: (v.rotation + 90) % 360 }); };
   onSet("vidRotate", "videoRotation", el => +el.value);
   onSet("vidMirror", "videoMirror", el => el.checked);
+  onSet("vidFlip", "videoFlip", el => el.checked);
   $("vidZoom").onclick = () => { zoom = !zoom; render(); };
   $("vidFull").onclick = fullScreen("vidView");
   $("vidRecord").onclick = () => command("recordPlanet");

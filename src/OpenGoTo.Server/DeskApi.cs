@@ -401,6 +401,7 @@ public static class DeskApi
         ["videoPixelSizeUm"] = (s, v) => s.VideoPixelSizeUm = Finite(v),
         ["videoRotation"] = (s, v) => s.VideoRotation = v.GetInt32(),
         ["videoMirror"] = (s, v) => s.VideoMirror = v.GetBoolean(),
+        ["videoFlip"] = (s, v) => s.VideoFlip = v.GetBoolean(),
         ["planetClipSec"] = (s, v) => s.PlanetClipSec = v.GetInt32(),
         ["planetKeepPercent"] = (s, v) => s.PlanetKeepPercent = Finite(v),
         ["planetSaveClip"] = (s, v) => s.PlanetSaveClip = v.GetBoolean(),
