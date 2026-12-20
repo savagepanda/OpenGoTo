@@ -24,8 +24,7 @@
   <div class="group">
     <button class="page-btn" data-page="tonight" title="What is well placed tonight">Tonight</button>
     <button class="page-btn" data-page="alignment" title="Align the telescope on stars and fine-tune the pointing">Alignment</button>
-    <button class="page-btn" data-page="satellites" title="Passes of the ISS and other bright satellites, and following them">Satellites</button>
-    <button class="page-btn" data-page="aircraft" title="Aircraft around you, and which the telescope can follow">Aircraft</button>
+    <button class="page-btn" data-page="weather" title="The hourly forecast: clouds, rain, wind, and the best dark window">Weather</button>
     <button class="page-btn" data-page="camera" title="A camera on the telescope: live stacking of galaxies and nebulae, and planetary video">Camera</button>
     <button id="viewBtn" title="What the Sky view shows">View <span class="caret">▾</span></button>
   </div>
@@ -39,7 +38,7 @@
   <div class="group">
     <button id="nightBtn" title="Night mode: red, dim display that preserves night vision">Night</button>
     <button id="helpBtn" title="Help for what's open (opens in a new tab)">?</button>
-    <button id="menuBtn" title="Weather, Settings, Log and Help">☰</button>
+    <button id="menuBtn" title="Satellites, Aircraft, Settings, Log and Help">☰</button>
   </div>
 </header>
 
@@ -507,7 +506,8 @@
 </div>
 
 <div id="menuFly" class="flyout right" hidden>
-  <button class="menu-item page-btn" data-page="weather">Weather</button>
+  <button class="menu-item page-btn" data-page="satellites" title="Passes of the ISS and other bright satellites, and following them">Satellites</button>
+  <button class="menu-item page-btn" data-page="aircraft" title="Aircraft around you, and which the telescope can follow">Aircraft</button>
   <button class="menu-item page-btn" data-page="settings">Settings</button>
   <button class="menu-item page-btn" data-page="log">Log</button>
   <button class="menu-item" id="helpMenu">Help</button>

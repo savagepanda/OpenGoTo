@@ -84,7 +84,7 @@
 
   <h3>4. The window at a glance</h3>
   <ul>
-    <li><b>The header</b>: the connection drop-down, search, <b>Tonight</b>, <b>Alignment</b>, <b>Satellites</b> and <b>Aircraft</b>, the <b>View</b> menu, the time slider, <b>Night</b>, and <b>☰</b> for Weather, Settings, Log and this help.</li>
+    <li><b>The header</b>: the connection drop-down, search, <b>Tonight</b>, <b>Alignment</b>, <b>Weather</b>, <b>Camera</b>, the <b>View</b> menu, the time slider, <b>Night</b>, and <b>☰</b> for Satellites, Aircraft, Settings, Log and this help.</li>
     <li><b>The sky view</b> fills the window. See <a href="#sky-view">The sky view</a>.</li>
     <li><b>The telescope panel</b> on the left shows where the telescope points, tracking, alignment and the arrow pad. Fold it away with its arrow.</li>
     <li><b>Pages</b> (Tonight, Alignment, Weather…) open in a panel on the right. Drag its edge to resize it; press ✕ or the same button again to close it.</li>
@@ -233,7 +233,7 @@
 <article id="weather" data-keywords="weather forecast cloud clouds rain dew wind humidity visibility clear dark window observing rating open-meteo">
   <h2>Weather</h2>
   <p class="summary">An hourly forecast for your location, with an observing rating for each hour and the best dark window in the next 24 hours.</p>
-  <p>Open <b>☰ → Weather</b>. Each hour shows cloud cover by layer (low, mid and high), rain or snow, temperature and dew point, humidity, wind and visibility, and an <b>Observing</b> rating that weighs them all (high cloud counts less than low cloud). The line at the top gives the best dark window.</p>
+  <p>Open <b>Weather</b> in the header. Each hour shows cloud cover by layer (low, mid and high), rain or snow, temperature and dew point, humidity, wind and visibility, and an <b>Observing</b> rating that weighs them all (high cloud counts less than low cloud). The line at the top gives the best dark window.</p>
   <p>The sky view draws the forecast clouds, rain, snow and fog for the time on its slider, and dims the stars for haze. The clouds show how much of the sky is covered, not where real clouds are.</p>
   <figure class="still"><img src="img/weather.webp" width="1120" height="630" loading="lazy" alt="The Weather page: an hourly table with an observing rating per hour"></figure>
   <p class="muted">Forecasts come from <a href="https://open-meteo.com">Open-Meteo</a> (free, no account), every 30 minutes. Your location is sent rounded to about 1 km. Turn it off in Settings.</p>
@@ -243,7 +243,7 @@
 <article id="satellites" data-keywords="satellite satellites iss space station starlink pass passes follow track celestrak bright visible magnitude rocket">
   <h2>Satellites</h2>
   <p class="summary">See when the ISS and about 160 other bright satellites pass over, which passes your mount can keep up with, and follow one.</p>
-  <p>Open <b>Satellites</b> in the header (in the browser). It lists the passes in the next 24 hours: when each starts, how high it gets, when it's sunlit against a dark sky (the only time you can see it) and how bright it gets, and whether the telescope can follow it.</p>
+  <p>Open <b>☰ → Satellites</b> (in the browser). It lists the passes in the next 24 hours: when each starts, how high it gets, when it's sunlit against a dark sky (the only time you can see it) and how bright it gets, and whether the telescope can follow it.</p>
   <ul>
     <li><b>Visible to the eye</b> keeps only the passes you can actually see. <b>Can follow</b> keeps the ones the mount can turn fast enough for.</li>
     <li>The sky view draws satellites that are up now, coloured green if the telescope can follow and red if too fast, with where they go next.</li>
@@ -265,7 +265,7 @@
 <article id="aircraft" data-keywords="aircraft plane planes airplane airliner ads-b adsb dump1090 readsb tar1090 flight route follow adsb.lol adsbdb">
   <h2>Aircraft</h2>
   <p class="summary">Show the aircraft around you, see which ones the telescope could follow, and follow one.</p>
-  <p>Open <b>Aircraft</b> in the header (in the browser) and press <b>Turn on aircraft</b>. Aircraft come from <a href="https://adsb.lol">adsb.lol</a> over the internet (your location is sent, rounded to about 1 km) or from your own ADS-B receiver (dump1090, readsb or tar1090): choose in Settings.</p>
+  <p>Open <b>☰ → Aircraft</b> (in the browser) and press <b>Turn on aircraft</b>. Aircraft come from <a href="https://adsb.lol">adsb.lol</a> over the internet (your location is sent, rounded to about 1 km) or from your own ADS-B receiver (dump1090, readsb or tar1090): choose in Settings.</p>
   <ul>
     <li>The list says which aircraft the telescope can follow now, which are too close and fast, and which are too low or behind your skyline.</li>
     <li>Picking one shows its model, airline and flight, and where it flies from and to, looked up at adsbdb.com (only its address and callsign are sent). Routes go by callsign, which airlines reuse, so one that doesn't fit is marked as possibly out of date.</li>

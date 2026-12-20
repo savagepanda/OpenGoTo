@@ -475,9 +475,11 @@ def satellites(browser):
     ensure(page, connected=True, align=True)
     c = start(page, 'satellites')
 
-    c.say('Satellites: passes in the next 24 hours')
+    c.say('Satellites: ☰ → Satellites, passes in the next 24 hours')
     c.hold(0.6)
-    glide_click(c, page.locator('.page-btn[data-page=satellites]'), 0.9)
+    glide_click(c, page.locator('#menuBtn'), 0.9)
+    c.live(0.4)
+    glide_click(c, page.locator('#menuFly .page-btn[data-page=satellites]'), 0.7)
     c.live(2.0)
     c.say('Visible to the eye: lit by the Sun against a dark sky')
     c.glide(centre_of(page.locator('#satVisible')), 0.9)
@@ -619,8 +621,7 @@ def server_add(browser):
 def pictures(browser):
     ctx, page = open_desk(browser)
     ensure(page, connected=True, align=True)
-    page.click('#menuBtn')
-    page.click('#menuFly button:has-text("Weather")')
+    page.click('#bar .page-btn[data-page=weather]')
     page.wait_for_timeout(3000)
     still(page, 'weather')
     page.evaluate('() => showPage(null)')
