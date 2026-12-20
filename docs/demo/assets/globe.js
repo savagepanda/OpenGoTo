@@ -102,6 +102,44 @@ float vnoise(vec3 x) {
 }
 float fbm(vec3 x) { float v = 0., a = .5; for (int i = 0; i < 5; i++) { v += a * vnoise(x); x = x * 2.03 + 7.1; a *= .5; } return v / .97; }
 
+// Towns: a lattice of cells, each lit (a town at a random spot in it) with probability p, each town a soft dot of
+// random size and brightness, bigger where the land is denser (n) so a city's dots run together. Divided by what it
+// averages to with every cell at chance n (K·n·g³, K = E[brightness]·π^1.5·E[size³]): it scatters the map's light
+// without changing its total, and p a little under n leaves the faintest glow out rather than making it a few
+// blinding towns.
+vec3 hash3(vec3 p) {
+  p = fract(p * vec3(.1031, .1030, .0973));
+  p += dot(p, p.yxz + 33.33);
+  return fract((p.xxy + p.yxx) * p.zyx);
+}
+float towns(vec3 x, float p, float n) {
+  vec3 i = floor(x), f = fract(x);
+  float g = .7 + .6 * n, s = 0.;
+  for (int dz = -1; dz <= 1; dz++) for (int dy = -1; dy <= 1; dy++) for (int dx = -1; dx <= 1; dx++) {
+    vec3 c = vec3(dx, dy, dz), h = hash3(i + c);
+    if (hash(i + c + 17.31) > p) continue;
+    vec3 d = c + h - f;
+    float size = mix(.12, .3, h.x * h.x) * g;
+    s += (.4 + 1.6 * h.y) * exp(-dot(d, d) / (size * size));
+  }
+  return s / max(.05 * n * g * g * g, 1e-4);
+}
+
+// The night side's lights: the map (squared, so towns stand out of the glow round them), and, where it is drawn so
+// large that its pixels show, towns made up inside it: as finely as the screen shows, with no more data. Two
+// sizes of town (cells of 18 and 6 km), each fading in once its cells are a few pixels across. b: as for cloudAt.
+vec3 nightLights(vec2 uv, vec3 b) {
+  vec3 map = texture(uNight, uv).rgb;
+  vec3 lights = map * map * 1.8;
+  vec3 q1 = b * 350., q2 = b * 1100.;
+  float k1 = 1. - smoothstep(.2, .4, length(fwidth(q1))), k2 = 1. - smoothstep(.2, .4, length(fwidth(q2)));
+  float l = dot(map, vec3(.3, .59, .11));
+  float n = clamp(l * 3., 0., 1.), p = clamp((l - .04) * 3.5, 0., 1.);   // (the map's faint tint over the sea seeds none)
+  if (p <= 0. || k1 + k2 <= 0.) return lights;
+  float t = mix(1., towns(q1, p, n), k1) * (k2 > 0. ? mix(1., towns(q2, sqrt(p), sqrt(n)), k2) : 1.);
+  return mix(lights, vec3(l * l * 1.8 * t), k1);   // (the towns take the map's brightness, not its tint)
+}
+
 // How much of the pixel the clouds cover: the model's cover where uv is (mapAt), broken up by noise so a part cover
 // shows as patches, as cloud does, rather than as a haze. b: the point in the body's own frame.
 float cloudAt(vec2 uv, vec3 b) {
@@ -152,8 +190,7 @@ void main() {
       light *= 1. - .85 * ringShadow(p);
       col = max(col * light, col * uAmbient + .14 * pow(1. - mu, 4.));   // (a faint rim, so a night side still shows)
       if (uHasNight) {
-        vec3 lights = texture(uNight, uv).rgb;
-        col += lights * lights * 1.8 * vec3(1., .85, .6) * (1. - smoothstep(-.12, .05, mu0));   // (squared: crisper towns)
+        col += nightLights(uv, uBody * pS) * vec3(1., .85, .6) * (1. - smoothstep(-.12, .05, mu0));
       }
       if (uHasClouds) {
         // White where the Sun lights them, a dim grey-blue on the night side, so the night's clouds still show.
