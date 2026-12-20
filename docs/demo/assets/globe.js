@@ -75,6 +75,11 @@ uniform sampler2D uNight;  // the Earth's lights at night
 uniform bool uHasRing;
 uniform sampler2D uRing;
 uniform vec2 uRingR;       // the rings' inner and outer radii
+uniform bool uHasClouds;
+uniform sampler2D uCloudA; // the Earth's cloud cover (one byte a point, 0-250), on the model's grid (0.5°, 0° east first)
+uniform sampler2D uCloudB; // and at the next step
+uniform float uCloudMix;   // how far from A to B
+uniform vec2 uCloudGrid;   // its width and height
 
 vec3 S(vec3 a) { return a + uK * dot(a, uPole) * uPole; }
 vec3 Sinv(vec3 a) { return a - uK / (1. + uK) * dot(a, uPole) * uPole; }
@@ -86,6 +91,25 @@ vec2 mapAt(vec3 p) {
   // Two longitudes, one with its seam at 180°, one at 0°: take the one that doesn't jump in this pixel.
   float u1 = fract(lon + .5), u2 = fract(lon) - .5;
   return vec2(fwidth(u1) <= fwidth(u2) + 1e-6 ? u1 : u2, .5 - lat);
+}
+
+// Smooth noise in [0, 1] (value noise, a few octaves), for the clouds' fine texture.
+float hash(vec3 p) { p = fract(p * .3183099 + .1); p *= 17.; return fract(p.x * p.y * p.z * (p.x + p.y + p.z)); }
+float vnoise(vec3 x) {
+  vec3 i = floor(x), f = fract(x), u = f * f * (3. - 2. * f);
+  return mix(mix(mix(hash(i), hash(i + vec3(1, 0, 0)), u.x), mix(hash(i + vec3(0, 1, 0)), hash(i + vec3(1, 1, 0)), u.x), u.y),
+             mix(mix(hash(i + vec3(0, 0, 1)), hash(i + vec3(1, 0, 1)), u.x), mix(hash(i + vec3(0, 1, 1)), hash(i + vec3(1, 1, 1)), u.x), u.y), u.z);
+}
+float fbm(vec3 x) { float v = 0., a = .5; for (int i = 0; i < 5; i++) { v += a * vnoise(x); x = x * 2.03 + 7.1; a *= .5; } return v / .97; }
+
+// How much of the pixel the clouds cover: the model's cover where uv is (mapAt), broken up by noise so a part cover
+// shows as patches, as cloud does, rather than as a haze. b: the point in the body's own frame.
+float cloudAt(vec2 uv, vec3 b) {
+  vec2 g = vec2(uv.x + .5 + .5 / uCloudGrid.x, uv.y * (uCloudGrid.y - 1.) / uCloudGrid.y + .5 / uCloudGrid.y);
+  float c = clamp(mix(texture(uCloudA, g).r, texture(uCloudB, g).r, uCloudMix) * 1.02, 0., 1.);
+  float n = fbm(b * 9.);
+  float patches = smoothstep(n - .2, n + .2, c * 1.1 - .05);
+  return mix(c, patches, .55) * smoothstep(0., .08, c);
 }
 
 // The rings' opacity and colour where a ray from p (view frame) towards the Sun crosses their plane.
@@ -127,7 +151,17 @@ void main() {
       light *= smoothstep(-.06, .08, mu0);
       light *= 1. - .85 * ringShadow(p);
       col = max(col * light, col * uAmbient + .14 * pow(1. - mu, 4.));   // (a faint rim, so a night side still shows)
-      if (uHasNight) col += texture(uNight, uv).rgb * vec3(1., .85, .6) * (1. - smoothstep(-.12, .05, mu0)) * 1.3;
+      if (uHasNight) {
+        vec3 lights = texture(uNight, uv).rgb;
+        col += lights * lights * 1.8 * vec3(1., .85, .6) * (1. - smoothstep(-.12, .05, mu0));   // (squared: crisper towns)
+      }
+      if (uHasClouds) {
+        // White where the Sun lights them, a dim grey-blue on the night side, so the night's clouds still show.
+        float a = cloudAt(uv, uBody * pS);
+        float day = max(mu0, 0.) * 1.05 + .04 * smoothstep(-.1, .1, mu0);
+        vec3 cloud = max(vec3(.96, .97, 1.) * day * smoothstep(-.06, .08, mu0), vec3(.15, .17, .23) + .1 * pow(1. - mu, 3.));
+        col = mix(col, cloud, a * .92);
+      }
     }
     // Soft at the limb: cover by how far inside it the pixel is.
     float cover = clamp((1. - h2) / max(fwidth(h2), 1e-6), 0., 1.);
@@ -161,6 +195,7 @@ class GlobeRenderer {
     this.canvas.width = this.canvas.height = 1;
     const gl = this.gl = this.canvas.getContext("webgl2", { alpha: true, premultipliedAlpha: true, antialias: false });
     this.textures = new Map();
+    this.clouds = new Map();
     this.listeners = [];
     if (!gl) return;
     const sh = (type, src) => {
@@ -173,7 +208,7 @@ class GlobeRenderer {
     gl.linkProgram(prog);
     if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(prog));
     this.u = {};
-    for (const n of ["uL", "uPole", "uK", "uBody", "uSun", "uMode", "uAmbient", "uDusty", "uMap", "uHasNight", "uNight", "uHasRing", "uRing", "uRingR"])
+    for (const n of ["uL", "uPole", "uK", "uBody", "uSun", "uMode", "uAmbient", "uDusty", "uMap", "uHasNight", "uNight", "uHasRing", "uRing", "uRingR", "uHasClouds", "uCloudA", "uCloudB", "uCloudMix", "uCloudGrid"])
       this.u[n] = gl.getUniformLocation(prog, n);
     this.buf = gl.createBuffer();
     this.aPos = gl.getAttribLocation(prog, "aPos"); this.aRay = gl.getAttribLocation(prog, "aRay");
@@ -184,6 +219,29 @@ class GlobeRenderer {
 
   /** Calls fn when a map arrives, so a view can draw again with it. */
   onLoad(fn) { this.listeners.push(fn); }
+
+  /**
+   * A texture for the Earth's cloud cover (one byte a point, w × h), kept under `key`; `bytes` the first time,
+   * after which it is reused. Returns null if there is none under that key.
+   */
+  cloudTexture(key, w, h, bytes) {
+    let t = this.clouds.get(key);
+    if (t || !bytes || !this.ok) return t || null;
+    const gl = this.gl;
+    t = gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D, t);
+    gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, w, h, 0, gl.RED, gl.UNSIGNED_BYTE, bytes);
+    gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.REPEAT);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    this.clouds.set(key, t);
+    // Keep the last dozen or so: the time slider spans eight or nine steps.
+    if (this.clouds.size > 14) { const [k, old] = this.clouds.entries().next().value; gl.deleteTexture(old); this.clouds.delete(k); }
+    return t;
+  }
 
   /** The texture for a file, loading it the first time; null until it has loaded. */
   texture(file) {
@@ -291,6 +349,13 @@ class GlobeRenderer {
     gl.uniform1i(u.uHasRing, ring ? 1 : 0);
     gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D, ring || map); gl.uniform1i(u.uRing, 2);
     gl.uniform2fv(u.uRingR, b.ring || [0, 0]);
+    // The Earth's clouds: opts.clouds = { a, b (cloud textures' keys), mix, w, h }.
+    const cl = opts.clouds, ca = cl && this.clouds.get(cl.a), cb = cl && (this.clouds.get(cl.b) || ca);
+    gl.uniform1i(u.uHasClouds, ca ? 1 : 0);
+    gl.activeTexture(gl.TEXTURE3); gl.bindTexture(gl.TEXTURE_2D, ca || map); gl.uniform1i(u.uCloudA, 3);
+    gl.activeTexture(gl.TEXTURE4); gl.bindTexture(gl.TEXTURE_2D, cb || map); gl.uniform1i(u.uCloudB, 4);
+    gl.uniform1f(u.uCloudMix, ca && cb !== ca ? cl.mix : 0);
+    gl.uniform2fv(u.uCloudGrid, cl ? [cl.w, cl.h] : [1, 1]);
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
 
     ctx.save();
@@ -324,6 +389,8 @@ const Globes = {
     return g ? g.draw(ctx, cam, c, r, name, opts) : null;
   },
   onLoad(fn) { const g = Globes.renderer(); if (g) g.onLoad(fn); },
+  /** See GlobeRenderer.cloudTexture: true once there is a texture under `key`. */
+  cloudTexture(key, w, h, bytes) { const g = Globes.renderer(); return !!(g && g.cloudTexture(key, w, h, bytes)); },
 };
 window.Globes = Globes;
 })();

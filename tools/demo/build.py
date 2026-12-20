@@ -68,6 +68,8 @@ def main():
     js = replace(js, "window.open(`/help/${night}", "window.open(`../help/${night}", "desk.js")
     js = replace(js, "tileUrl: (z, x, y) => `api/desk/tiles/${z}/${x}/${y}?k=${encodeURIComponent(KEY)}`",
                  "tileUrl: (z, x, y) => `https://tile.openstreetmap.org/${z}/${x}/${y}.png`", "desk.js")
+    # No server to fetch the world's clouds from: the demo's Earth has none (and says nothing about them).
+    js = replace(js, 'fetchBytes: path => fetch("api/" + path, { headers: { "X-Key": KEY } }),', "fetchBytes: null,", "desk.js")
     write(os.path.join(OUT, "assets", "desk.js"), js)
     for name in ("globe.js", "sky.js", "cosmos.js", "map.js", "camera.js", "desk.css"):
         shutil.copyfile(os.path.join(PAGES, name), os.path.join(OUT, "assets", name))

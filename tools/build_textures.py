@@ -27,7 +27,7 @@ MAPS = [
     ("2k_mercury.jpg", "mercury.jpg", 1024),
     ("2k_venus_atmosphere.jpg", "venus.jpg", 1024),
     ("2k_earth_daymap.jpg", "earth.jpg", 2048),
-    ("2k_earth_nightmap.jpg", "earth-night.jpg", 1024),
+    ("2k_earth_nightmap.jpg", "earth-night.jpg", 2048),
     ("2k_mars.jpg", "mars.jpg", 1024),
     ("2k_jupiter.jpg", "jupiter.jpg", 2048),
     ("2k_saturn.jpg", "saturn.jpg", 1024),

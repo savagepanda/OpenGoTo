@@ -54,6 +54,24 @@ public static class SkyData
             var rig = DeskApi.Of(c);
             return rig.Context.InvokeAsync(() => Weather(rig.Session.Weather));
         });
+        // The world's cloud cover at a time (on its 3-hour step), for the Earth seen from space: one byte per point
+        // (GfsClouds.Decode), with the step and the model run it comes from in headers. Downloads only while
+        // weather downloads are on.
+        desk.MapGet("/sky/clouds", async (HttpContext c, string? utc, CancellationToken ct) =>
+        {
+            var rig = DeskApi.Of(c);
+            if (!DateTime.TryParse(utc, CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal, out var when)
+                || Math.Abs((when - DateTime.UtcNow).TotalDays) > 2)
+                return Results.NotFound();
+            bool download = await rig.Context.InvokeAsync(() => rig.Session.WeatherEnabled);
+            var frame = await CloudStore.Shared.GetAsync(when, download, ct);
+            if (frame is null) return Results.NotFound();
+            c.Response.Headers.CacheControl = "private, max-age=600";
+            c.Response.Headers["X-Valid"] = frame.ValidUtc.ToString("yyyy-MM-ddTHH:mm:ssZ", CultureInfo.InvariantCulture);
+            c.Response.Headers["X-Run"] = frame.RunUtc.ToString("yyyy-MM-ddTHH:mm:ssZ", CultureInfo.InvariantCulture);
+            c.Response.Headers["X-Grid"] = $"{GfsClouds.Width}x{GfsClouds.Height}";
+            return Results.Bytes(frame.Cover, "application/octet-stream");
+        });
     }
 
     private static object? _catalog;

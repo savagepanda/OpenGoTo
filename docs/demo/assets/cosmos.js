@@ -46,6 +46,8 @@ const GAL_TO_SG = [[-0.7357425748, 0.6772612964, 0], [-0.0745537783, -0.08099147
 const EQ_TO_SG = EQ_TO_GAL.map((_, i) => [0, 1, 2].map(j => GAL_TO_SG[i][0] * EQ_TO_GAL[0][j] + GAL_TO_SG[i][1] * EQ_TO_GAL[1][j] + GAL_TO_SG[i][2] * EQ_TO_GAL[2][j]));
 /** The Sun in the Milky Way (thousand light-years from the centre; a little north of the plane). */
 const SUN_GAL = [-26.7, 0, .065];
+const CLOUD_STEP = 3 * 3.6e6; // the cloud forecast's step (ms)
+const SIDEREAL_DEG_PER_MS = 360.98564736629 / 86400000; // how fast the Earth turns
 const EARTH_KM = 6371, AU_KM = 149597870.7, C_KM_S = 299792.458, EARTH_RADII_PER_AU = AU_KM / EARTH_KM;
 const MOON_KM = 1737.4;
 
@@ -184,8 +186,8 @@ function seeded(seed) {
 }
 
 class CosmosView {
-  constructor({ sky, canvas, crumbs, area, api, onSelect, onActive }) {
-    Object.assign(this, { sky, canvas, crumbs, area, api, onSelect, onActive });
+  constructor({ sky, canvas, crumbs, area, api, fetchBytes, onSelect, onActive }) {
+    Object.assign(this, { sky, canvas, crumbs, area, api, fetchBytes, onSelect, onActive });
     this.ctx = canvas.getContext("2d");
     this.cam = new OrbitCamera();
     this.level = -1; // the field (the Sky view)
@@ -193,6 +195,7 @@ class CosmosView {
     this.system = null; this.systemMs = 0; this.systemPending = false;
     this.orbits = null; this.orbitsAt = 0; this.orbitsPending = false;
     this.coast = null; this.coastPending = false;
+    this.clouds = new Map(); // 3-hour step (ms) -> { state: "pending" | "ok" | "none", at, key, run, w, h }
     this.stars3d = null; // the stars with distances, and the figures through them, built once
     this.hits = [];
     this.fade = null; // { image, until } while one level gives way to another
@@ -389,6 +392,14 @@ class CosmosView {
     if ((id === "earth" || id === "system") && (!this.system || Math.abs(ms - this.systemMs) > (id === "earth" ? 6e5 : 6 * 3.6e6))) this.fetchSystem(ms);
     if (id === "earth" && this.opts.satellites !== false && Date.now() - this.orbitsAt > 10 * 60e3) this.fetchOrbits();
     if (id === "earth" && !this.coast) this.fetchCoast();
+    if (id === "earth" && this.opts.weather !== false) this.fetchClouds(ms);
+    // Round the Earth, the camera turns with it as the time changes: the ground stays put and day and night sweep
+    // across it (sunrise comes to you), rather than the continents sliding past a terminator that stays put.
+    if (id === "earth" && this.turnMs != null && ms !== this.turnMs && len(this.cam.target) === 0) {
+      this.cam.yaw = ((this.cam.yaw + SIDEREAL_DEG_PER_MS * (ms - this.turnMs)) % 360 + 360) % 360;
+      this.dirty = true;
+    }
+    this.turnMs = id === "earth" ? ms : null;
     if (this.cam.roll) { // easing back to the level's own up after arriving from another level
       const roll = this.cam.roll * Math.exp(-Math.max(0, t - (this.rollT ?? t)) / 350);
       this.cam.roll = Math.abs(roll) < 2e-3 ? 0 : roll; this.dirty = true;
@@ -509,15 +520,75 @@ class CosmosView {
       for (const s of sats) if (s.now && b.field && sepDeg(b.eq, sub(s.now, site)) <= b.field / 2) { s.inField = true; info.lines.push(`${s.name} is in the field now`); }
     } else info.lines.push("Connect the telescope to see where it points.");
     this.drawSatellites(sats, earthHides, site);
+    if (this.cloudLine) info.lines.push(this.cloudLine);
     info.title = `Earth · seen from ${fmt((len(cam.pos) - 1) * EARTH_KM)} km above it`;
     return info;
+  }
+
+  // --- the Earth's clouds ---------------------------------------------------------------------------------
+
+  /**
+   * The cloud cover on the steps either side of the time shown, from the server (NOAA's GFS model, every 3 hours),
+   * then, one at a time, the rest of the time slider's 12 hours either way, so dragging it finds them there.
+   */
+  fetchClouds(ms) {
+    if (!this.fetchBytes || !window.Globes) return;
+    const a = Math.floor(ms / CLOUD_STEP) * CLOUD_STEP, now = Date.now();
+    const wanted = [a, a + CLOUD_STEP];
+    for (let t = Math.floor((now - 12 * 3.6e6) / CLOUD_STEP) * CLOUD_STEP; t <= now + 15 * 3.6e6; t += CLOUD_STEP) wanted.push(t);
+    if ([...this.clouds.values()].some(c => c.pending)) return;
+    for (const t of wanted) {
+      const c = this.clouds.get(t);
+      // Again after a while: a newer model run may have come out, or the internet come back.
+      if (c && now - c.at < (c.state === "ok" ? 3 * 3.6e6 : 5 * 60e3)) continue;
+      this.loadCloudStep(t, c);
+      return;
+    }
+  }
+
+  async loadCloudStep(t, old) {
+    this.clouds.set(t, { ...old, state: old && old.state === "ok" ? "ok" : "pending", pending: true, at: Date.now() });
+    let c = { state: "none", at: Date.now() };
+    try {
+      const r = await this.fetchBytes("desk/sky/clouds?utc=" + encodeURIComponent(new Date(t).toISOString()));
+      if (r.ok) {
+        const [w, h] = (r.headers.get("X-Grid") || "").split("x").map(Number), run = r.headers.get("X-Run") || "";
+        const bytes = new Uint8Array(await r.arrayBuffer());
+        const key = `clouds:${t}:${run}`;
+        if (w > 0 && h > 0 && bytes.length === w * h && Globes.cloudTexture(key, w, h, bytes))
+          c = { state: "ok", at: Date.now(), key, run: Date.parse(run), w, h };
+      }
+    } catch (e) { /* no clouds for now: asked again in a few minutes */ }
+    if (c.state !== "ok" && old && old.state === "ok") c = { ...old, at: Date.now() }; // keep what we had
+    this.clouds.set(t, c);
+    this.dirty = true;
+  }
+
+  /** The clouds to draw at ms (Globes.draw's opts.clouds), and a line saying where they come from. */
+  cloudsAt(ms) {
+    if (this.opts.weather === false || !this.fetchBytes) return { clouds: null, line: null };
+    const a = Math.floor(ms / CLOUD_STEP) * CLOUD_STEP, ca = this.clouds.get(a), cb = this.clouds.get(a + CLOUD_STEP);
+    const okA = ca && ca.state === "ok" && ca.key, okB = cb && cb.state === "ok" && cb.key;
+    if (!okA && !okB) {
+      const loading = !ca || !cb || ca.pending || cb.pending;
+      return { clouds: null, line: loading ? "Clouds: loading the forecast…" : "No cloud map for this time: it needs the internet (and weather downloads on in Settings)" };
+    }
+    const first = okA ? ca : cb, second = okB ? cb : ca;
+    const hm = d => `${String(d.getUTCHours()).padStart(2, "0")} UTC`, runs = new Set([first.run, second.run].filter(Boolean));
+    const from = [...runs].sort().map(r => `${new Date(r).toISOString().slice(5, 10)} ${hm(new Date(r))}`).join(" and ");
+    return {
+      clouds: { a: first.key, b: second.key, mix: okA && okB ? (ms - a) / CLOUD_STEP : 0, w: first.w, h: first.h },
+      line: `Clouds: NOAA GFS forecast${from ? `, run of ${from}` : ""} (3-hourly, blended between)`,
+    };
   }
 
   /** The globe: oceans, the grid of latitude and longitude, the night side and a thin atmosphere. */
   drawGlobe(ms, sunDir) {
     const ctx = this.ctx, cam = this.cam, gmst = M.gmstDeg(ms);
-    // Its map, lit by the Sun with the cities' lights on the night side; else a plain ocean, darkened below.
-    const mapped = globe(ctx, cam, [0, 0, 0], 1, "Earth", { ms, gmst, sun: sunDir, ambient: .1 });
+    // Its map, lit by the Sun with the cities' lights on the night side and the clouds over it; else a plain ocean, darkened below.
+    const { clouds, line } = this.cloudsAt(ms);
+    this.cloudLine = line;
+    const mapped = globe(ctx, cam, [0, 0, 0], 1, "Earth", { ms, gmst, sun: sunDir, ambient: .1, clouds });
     const disc = mapped || drawSphere(ctx, cam, [0, 0, 0], 1, null, COLORS.ocean, null);
     if (!disc) return;
     const ll = (lat, lon) => [cosD(lat) * cosD(lon + gmst), cosD(lat) * sinD(lon + gmst), sinD(lat)];

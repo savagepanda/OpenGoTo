@@ -1012,6 +1012,7 @@ const sky = new SkyView({
 // Zooming out past the widest sky: the Earth, then the solar system, with the telescope's beam (cosmos.js).
 const cosmos = new CosmosView({
   sky, canvas: $("cosmos"), crumbs: $("cosmosCrumbs"), area: $("skyArea"), api,
+  fetchBytes: null,
   onSelect: id => /^(sat|ac):/.test(id) ? pickMover(id) : pickObject(id),
   onActive: on => { $("map").hidden = on || !opts.map; $("horizonBtn").hidden = !on; },
 });

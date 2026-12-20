@@ -40,7 +40,7 @@ builder.Services.AddSingleton<TileStore>();
 builder.Services.AddResponseCompression(o =>
 {
     o.EnableForHttps = true; // nothing secret is compressed alongside attacker-controlled text here
-    o.MimeTypes = ["application/json", "text/html", "application/javascript", "text/css", "image/svg+xml"];
+    o.MimeTypes = ["application/json", "text/html", "application/javascript", "text/css", "image/svg+xml", "application/octet-stream"]; // (octet-stream: the cloud cover, which packs well)
 });
 builder.Services.AddSingleton<RigRegistry>();
 builder.Services.AddHostedService(sp => sp.GetRequiredService<RigRegistry>());

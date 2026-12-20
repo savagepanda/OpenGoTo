@@ -48,7 +48,7 @@ h3 { margin: 14px 0 6px; font-size: 11.5px; letter-spacing: .9px; text-transform
 #bar .spacer { flex: 1; }
 #bar .search input { width: 250px; }
 #bar .time input { width: 150px; }
-#timeLabel { min-width: 52px; color: var(--text); }
+#timeLabel { width: 8ch; flex: none; text-align: right; color: var(--text); } /* fixed: "+0.25 h" is wider than "+1 h", and the slider mustn't shift */
 .chip { display: flex; gap: 7px; align-items: center; }
 .dot { width: 9px; height: 9px; border-radius: 50%; background: #5b6676; display: inline-block; }
 .dot.on { background: var(--good); box-shadow: 0 0 6px var(--good); }
