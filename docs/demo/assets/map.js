@@ -58,6 +58,10 @@ class MiniMap {
   // --- state and layout ------------------------------------------------------------------------------
 
   setState(s) {
+    // The page sends its state several times a second: draw only when something on the map changed.
+    const key = JSON.stringify(s);
+    if (key === this.stateKey) return;
+    this.stateKey = key;
     const moved = !this.state || this.state.lat !== s.lat || this.state.lon !== s.lon;
     this.state = s;
     if (moved) { this.pan = null; this.pending = null; }
@@ -92,7 +96,7 @@ class MiniMap {
   // --- drawing -----------------------------------------------------------------------------------------
 
   draw() {
-    if (!this.w || !this.state || this.el.hidden) return;
+    if (!this.w || !this.state || this.el.hidden) { this.stateKey = null; return; } // the next state draws it
     if (this.frame) return;
     this.frame = requestAnimationFrame(() => { this.frame = 0; this.paint(); });
   }

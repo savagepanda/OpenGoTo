@@ -572,11 +572,15 @@ class SkyView {
     // After the buttons are let go, readings taken before then are behind where the view stopped: skip them.
     if (telescope && this.stoppedAt != null && telescope.at != null && telescope.at < this.stoppedAt) telescope = this.telescope;
     else this.stoppedAt = null;
+    // Where the telescope points is eased to, and drawn, in frame(); here only what changes its look.
+    const was = this.telescope, scopeChanged = !was !== !telescope || (was && telescope && was.slewing !== telescope.slewing);
     this.telescope = telescope;
-    const selChanged = (this.selected && this.selected.id) !== (selected && selected.id);
+    const before = this.selected;
+    const selChanged = (before && before.id) !== (selected && selected.id);
+    const selMoved = selChanged || (before && selected && (before.ra !== selected.ra || before.dec !== selected.dec || before.title !== selected.title));
     this.selected = selected;
     if (selChanged || siteChanged) this.rebuildGuide();
-    this.invalidate();
+    if (siteChanged || scopeChanged || selMoved) this.invalidate();
   }
   /** The arrow buttons were let go: hold the telescope where the view has carried it, until a newer reading. */
   stopTelescope() {
@@ -631,13 +635,18 @@ class SkyView {
    * where it was shown, so it eases to where it points now.
    */
   setOthers(list) {
+    // Asked for every second and a half: nothing to do when it is as it was.
+    const key = JSON.stringify(list || []);
+    if (key === this.othersKey) return;
+    this.othersKey = key;
     const before = new Map(this.others.map(o => [o.id, o])), used = new Set();
     this.others = (list || []).slice().sort((a, b) => a.id < b.id ? -1 : 1).map(o => {
       let c = hashId(o.id) % OTHER_COLORS.length;
       for (let k = 0; k < OTHER_COLORS.length && used.has(c); k++) c = (c + 1) % OTHER_COLORS.length;
       used.add(c);
       const old = before.get(o.id);
-      return { ...o, color: OTHER_COLORS[c], shownAlt: old ? old.shownAlt : null, shownAz: old ? old.shownAz : null };
+      return { ...o, color: OTHER_COLORS[c], shownAlt: old ? old.shownAlt : null, shownAz: old ? old.shownAz : null,
+        drawnAlt: old ? old.drawnAlt : null, drawnAz: old ? old.drawnAz : null };
     });
     this.invalidate();
   }
@@ -721,23 +730,25 @@ class SkyView {
     // buttons move it, towards where it has got to since the reading, and more briskly, so it keeps up.
     const tel = this.telescope, moving = !!(tel && (tel.altRate || tel.azRate));
     const target = tel ? this.predicted(tel, t) : { alt: 0, az: 0 }, k = 1 - Math.exp(-dt * (moving ? 12 : 3.5));
+    // The easing goes on in tiny steps; the sky is drawn again only once something has moved a visible amount
+    // since it was last drawn (see movedSinceDrawn). A tracking mount reports a new position every second,
+    // a few thousandths of a degree on, and drawing every step of that would redraw the whole sky every frame.
     const dAz = norm180(target.az - this.shownAz), dAlt = target.alt - this.shownAlt;
-    if (Math.abs(dAz) > 1e-4 || Math.abs(dAlt) > 1e-4) { this.shownAz = norm360(this.shownAz + dAz * k); this.shownAlt += dAlt * k; this.invalidate(); }
+    if (Math.abs(dAz) > 1e-6 || Math.abs(dAlt) > 1e-6) { this.shownAz = norm360(this.shownAz + dAz * k); this.shownAlt += dAlt * k; }
     for (const o of this.others) {
       const p = this.otherNow(o);
       if (!p) { if (o.shownAlt != null) { o.shownAlt = o.shownAz = null; this.invalidate(); } continue; }
       if (o.shownAlt == null) { o.shownAlt = p.alt; o.shownAz = p.az; this.invalidate(); continue; }
       const dz = norm180(p.az - o.shownAz), da = p.alt - o.shownAlt;
-      if (Math.abs(dz) > 1e-4 || Math.abs(da) > 1e-4) { o.shownAz = norm360(o.shownAz + dz * k); o.shownAlt += da * k; this.invalidate(); }
+      if (Math.abs(dz) > 1e-6 || Math.abs(da) > 1e-6) { o.shownAz = norm360(o.shownAz + dz * k); o.shownAlt += da * k; }
     }
-    if (this.opts.follow && this.telescope) {
-      const alt = this.followAltitude(this.shownAlt);
-      if (Math.abs(norm180(this.viewAz - this.shownAz)) > 1e-4 || Math.abs(this.viewAlt - alt) > 1e-4) { this.viewAz = this.shownAz; this.viewAlt = alt; this.invalidate(); }
-    }
+    if (this.opts.follow && this.telescope) { this.viewAz = this.shownAz; this.viewAlt = this.followAltitude(this.shownAlt); }
+    if (!this.dirty && this.movedSinceDrawn()) this.invalidate();
     if (Math.abs(this.chartMs - this.bodiesMs) > 60000) this.fetchBodies();
     // The ratings change with the Moon, twilight and how high each object is: again every 5 minutes of the time shown.
     if (this.opts.ease > 0 && (Math.abs(this.chartMs - (this.easeMs || 0)) > 300000 || Date.now() - (this.easeAt || 0) > 300000)) this.fetchEase();
-    if (this.movers.length && this.showsNow && (this.opts.satellites || this.opts.aircraft) && t - this.lastMoverFrame > 100) { this.lastMoverFrame = t; this.invalidate(); }
+    // Satellites and aircraft move: 10 times a second while one is in view, else once a second to see one come in.
+    if (this.movers.length && this.showsNow && (this.opts.satellites || this.opts.aircraft) && t - this.lastMoverFrame > (this.moversInView ? 100 : 1000)) { this.lastMoverFrame = t; this.invalidate(); }
     const wx = this.opts.weather ? weatherAt(this.weather, this.chartMs) : null;
     const animated = wx && (wx.precipitating);
     // Covered by the zoomed-out views (cosmos.js): keep the telescope easing, but draw nothing.
@@ -749,8 +760,22 @@ class SkyView {
       if (this.scene) this.scene.render(this.cam, this.w, this.h, this.dpr, this.shownAz, this.shownAlt,
         this.telescope ? (this.telescope.slewing ? [255, 205, 100] : [255, 150, 50]) : null,
         this.otherPlaces().map(({ o, pos }) => ({ pos, alt: o.shownAlt, az: o.shownAz, color: o.color, beam: true })));
+      this.drawn = { az: this.shownAz, alt: this.shownAlt, viewAz: this.viewAz, viewAlt: this.viewAlt };
+      for (const o of this.others) { o.drawnAz = o.shownAz; o.drawnAlt = o.shownAlt; }
     }
     if (this.frontDirty || animated) { this.frontDirty = false; this.renderFront(wx, t / 1000); }
+  }
+
+  /**
+   * Whether the telescope, the view or another telescope has eased half a pixel or more on the sky since the
+   * last drawing. Azimuth is taken as it is (not shrunk towards the zenith), as the 3D mount turns by all of it.
+   */
+  movedSinceDrawn() {
+    const d = this.drawn, pxPerDeg = this.cam.focal * D2R;
+    if (!d || !(pxPerDeg > 0)) return true;
+    const eps = .5 / pxPerDeg, far = (a, b) => Math.abs(norm180(a - b)) > eps;
+    return far(this.shownAz, d.az) || far(this.shownAlt, d.alt) || far(this.viewAz, d.viewAz) || far(this.viewAlt, d.viewAlt)
+      || this.others.some(o => o.shownAlt != null && (o.drawnAlt == null || far(o.shownAz, o.drawnAz) || far(o.shownAlt, o.drawnAlt)));
   }
 
   followAltitude(targetAlt) {
@@ -1010,6 +1035,7 @@ class SkyView {
   /** Satellites and aircraft where they are now, with a faint line along where they go in the next minute. */
   drawMovers(ctx) {
     const cam = this.cam, w = this.w, h = this.h, ms = Date.now() + this.moverClock;
+    this.moversInView = false;
     for (const m of this.movers) {
       const plane = m.kind === "aircraft";
       if (plane ? !this.opts.aircraft : !this.opts.satellites) continue;
@@ -1017,6 +1043,7 @@ class SkyView {
       if (!now || now.alt < -0.5) continue;
       const p = cam.project(sceneAltAz(now.alt, now.az));
       if (!p || p[0] < -30 || p[1] < -30 || p[0] > w + 30 || p[1] > h + 30) continue;
+      this.moversInView = true;
       const c = issueColors[m.issue] || issueColors.Unknown, a = plane || m.lit ? 1 : .5, followed = m.id === this.followId;
       // The next minute.
       const ahead = [];

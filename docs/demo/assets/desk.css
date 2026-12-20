@@ -64,6 +64,15 @@ h3 { margin: 14px 0 6px; font-size: 11.5px; letter-spacing: .9px; text-transform
 .kv span { color: var(--dim); }
 .kv b { font-weight: 500; }
 .state { color: var(--good); }
+/* The mount's battery: a small gauge filled to the charge left (by the mount's own level when there is no estimate). */
+.battery { position: relative; width: 24px; height: 11px; border: 1.5px solid var(--dim); border-radius: 2px; margin-right: 3px; }
+.battery::after { content: ""; position: absolute; right: -4px; top: 2.5px; width: 2px; height: 3px; background: var(--dim); border-radius: 0 1px 1px 0; }
+.battery > span { position: absolute; left: 1px; top: 1px; bottom: 1px; max-width: calc(100% - 2px); background: var(--good); border-radius: 1px; }
+.battery.warn > span { background: var(--warn); }
+.battery.bad > span { background: var(--bad); }
+.battery.charging > span { background: var(--accent); }
+#tBattery.warn { color: var(--warn); }
+#tBattery.bad { color: var(--bad); }
 #pad { display: grid; grid-template-areas: ". up ." "left stop right" ". down ."; grid-template-columns: repeat(3, 64px); grid-template-rows: repeat(3, 50px); gap: 6px; justify-content: center; margin: 4px 0 10px; }
 #pad button { font-size: 18px; padding: 0; user-select: none; touch-action: none; }
 #pad button.held { background: #2a3d58; border-color: var(--accent); }

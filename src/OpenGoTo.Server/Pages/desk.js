@@ -70,6 +70,8 @@ function connectEvents() {
 const setText = (id, v) => { const el = $(id); const s = String(v ?? ""); if (el.textContent !== s) el.textContent = s; };
 const setVal = (el, v) => { if (document.activeElement !== el && el.value !== String(v ?? "")) el.value = v ?? ""; };
 const setCheck = (el, v) => { if (el.checked !== !!v) el.checked = !!v; };
+// innerHTML only when it is different: the state comes several times a second, and rebuilding the same list makes the page lay out again.
+const setHtml = (el, html) => { if (el.dataset.html !== html) { el.innerHTML = html; el.dataset.html = html; } };
 
 function render() {
   if (!S) return;
@@ -588,8 +590,8 @@ async function loadAlignment() {
 function renderAlignment() {
   const a = S.alignment;
   setText("alignInfo", S.telescope.connected ? a.info : "Not connected.");
-  $("alignPoints").innerHTML = a.points.length ? a.points.map(p => `<li>${esc(p)}</li>`).join("") : '<li class="muted">None yet.</li>';
-  $("alignModel").innerHTML = a.values.map(v => `<dt>${esc(v.name)}</dt><dd>${esc(v.value)}</dd>`).join("");
+  setHtml($("alignPoints"), a.points.length ? a.points.map(p => `<li>${esc(p)}</li>`).join("") : '<li class="muted">None yet.</li>');
+  setHtml($("alignModel"), a.values.map(v => `<dt>${esc(v.name)}</dt><dd>${esc(v.value)}</dd>`).join(""));
   $("alignModelEmpty").hidden = a.values.length > 0;
   $("fineTune").hidden = !a.canFineTune;
   $("fineTuneOff").hidden = a.canFineTune;
