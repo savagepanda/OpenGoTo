@@ -810,6 +810,19 @@ class SkyView {
     return clamp(highest >= lowest ? Math.min(targetAlt, highest) : targetAlt, -10, 89.5);
   }
 
+  /**
+   * The magnification the view stands for, as "≈80×": an eyepiece's apparent field over the true field across the
+   * shorter side of the view, as if the eyepiece's circle just fitted it. The apparent field is the eyepiece's in
+   * use (its field times its magnification), or a usual 50°.
+   */
+  magnificationText() {
+    const f = this.cam.focal, side = Math.min(this.w, this.h);
+    if (!(f > 0) || !(side > 0)) return "";
+    const e = this.eyepiece, afov = e && e.fieldDeg > 0 && e.magnification > 0 ? e.fieldDeg * e.magnification : 50;
+    const m = afov / (2 * Math.atan(side / 2 / f) * R2D);
+    return `≈${m < 9.95 ? m.toFixed(1) : Math.round(m)}×`;
+  }
+
   /** Third-person camera: behind and a little above the telescope, a three-quarter view, looking where you look. */
   updateCamera() {
     const look = sceneAltAz(this.viewAlt, this.viewAz), behind = this.viewAz + 22;
@@ -1301,7 +1314,7 @@ class SkyView {
     const when = d.toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short" }) + "  " + d.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit", hour12: false }) +
       (now ? "  (now)" : `  (${this.timeOffset > 0 ? "+" : ""}${this.timeOffset} h)`);
     const lst = norm360(gmstDeg(ms) + this.site.longitudeDeg) / 15, lstText = `${String(Math.floor(lst)).padStart(2, "0")}:${String(Math.floor(lst % 1 * 60)).padStart(2, "0")}`;
-    let top = `${when}   Sidereal ${lstText}     Field ${Math.round(this.fov)}°`;
+    let top = `${when}   Sidereal ${lstText}     Field ${this.fov < 9.95 ? this.fov.toFixed(1) : Math.round(this.fov)}°   ${this.magnificationText()}`;
     if (this.opts.weather && this.weather) top += "\n" + (wx ? wx.line : "No weather forecast for this time");
     this.hud(ctx, top, 6, 6, false, false);
     if (this.mouse) {
