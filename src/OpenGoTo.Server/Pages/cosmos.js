@@ -97,21 +97,27 @@ function distanceText(km) { return km < 3e7 ? `${fmt(km)} km` : `${fmt(km / AU_K
 
 // --- camera -----------------------------------------------------------------------------------------------
 
-/** Circles round a target point; z is up in every level's frame, but for `roll` (radians, clockwise on screen). */
+/**
+ * Circles round a target point, free to turn any way: `dir` (from the target to the camera) and `upv` (up on the
+ * screen) hold its orientation, which nothing pulls back to a level's north, so it tumbles over the poles and keeps
+ * the screen as it was from level to level.
+ */
 class OrbitCamera {
-  constructor() { this.target = [0, 0, 0]; this.dist = 5; this.yaw = 0; this.pitch = 20; this.fov = 50; this.roll = 0; }
+  constructor() {
+    this.target = [0, 0, 0]; this.dist = 5; this.fov = 50;
+    this.dir = [cosD(20), 0, sinD(20)]; this.upv = [-sinD(20), 0, cosD(20)];
+  }
   update(w, h) {
-    const cp = cosD(this.pitch);
-    this.dir = [cp * cosD(this.yaw), cp * sinD(this.yaw), sinD(this.pitch)];
-    this.pos = add(this.target, mul(this.dir, this.dist));
-    this.fwd = mul(this.dir, -1);
-    // Square to the yaw, not to the level's north, so the view tumbles smoothly over the poles (upside down past them).
-    this.right = [-sinD(this.yaw), cosD(this.yaw), 0];
-    this.up = cross(this.right, this.fwd);
-    if (this.roll) {
-      const c = Math.cos(this.roll), s = Math.sin(this.roll), right = this.right;
-      this.right = add(mul(right, c), mul(this.up, s)); this.up = sub(mul(this.up, c), mul(right, s));
-    }
+    // Kept square and of unit length, against rounding as the turns add up.
+    const d = unit(this.dir);
+    let u = sub(this.upv, mul(d, dot(this.upv, d)));
+    if (len(u) < 1e-9) u = cross(d, Math.abs(d[2]) < .9 ? [0, 0, 1] : [1, 0, 0]); // up lost along the view: any square to it
+    u = unit(u);
+    this.dir = d; this.upv = u;
+    this.pos = add(this.target, mul(d, this.dist));
+    this.fwd = mul(d, -1);
+    this.up = u;
+    this.right = cross(this.fwd, u);
     this.f = h / 2 / Math.tan(this.fov / 2 * D2R);
     this.cx = w / 2; this.cy = h / 2;
     this.near = this.dist * 1e-5;
@@ -126,11 +132,28 @@ class OrbitCamera {
     const z = dot(v, this.fwd);
     return z <= 1e-6 ? null : [this.cx + this.f * dot(v, this.right) / z, this.cy - this.f * dot(v, this.up) / z];
   }
-  /** Looks from the side `from` points to (a direction from the target), keeping the distance. */
+  /** Looks from the side `from` points to (a direction from the target), keeping the distance, with the level's north (z) up. */
   lookFrom(from) {
-    const u = unit(from);
-    this.yaw = Math.atan2(u[1], u[0]) * R2D;
-    this.pitch = Math.asin(clamp(u[2], -1, 1)) * R2D;
+    const d = unit(from), z = [0, 0, 1];
+    this.dir = d;
+    this.upv = Math.abs(dot(d, z)) < .999 ? sub(z, mul(d, dot(z, d))) : sub(this.upv, mul(d, dot(this.upv, d)));
+  }
+  /**
+   * A drag: across the screen turns the view round the screen's up, and up or down round its right, so the
+   * scene follows the hand whichever way up it is.
+   */
+  turn(dxDeg, dyDeg) {
+    const d = this.dir, u = this.upv, r = cross(mul(d, -1), u);
+    const a = dxDeg * D2R, b = dyDeg * D2R;
+    let nd = sub(mul(d, Math.cos(a)), mul(r, Math.sin(a)));
+    const nu = sub(mul(u, Math.cos(b)), mul(nd, Math.sin(b)));
+    nd = add(mul(nd, Math.cos(b)), mul(u, Math.sin(b)));
+    this.dir = nd; this.upv = nu;
+  }
+  /** Turns the camera round the level's z axis (the Earth turning under it). */
+  spin(deg) {
+    const c = cosD(deg), s = sinD(deg), rz = v => [v[0] * c - v[1] * s, v[0] * s + v[1] * c, v[2]];
+    this.dir = rz(this.dir); this.upv = rz(this.upv);
   }
 }
 
@@ -273,14 +296,11 @@ class CosmosView {
   }
   /**
    * Turns the camera of a level just entered to look the same way on the sky as in the level before, so that
-   * going from level to level keeps your bearings; the screen keeps its tilt too and eases back to the
-   * level's own up (`frame`).
+   * going from level to level keeps your bearings, and the screen keeps its tilt: nothing on it turns.
    */
   keepView({ dir, up }) {
-    const m = FRAME_M[LEVELS[this.level].id], from = v => m ? rows(m, v) : v, cam = this.cam;
-    cam.roll = 0; cam.lookFrom(from(dir)); cam.update(this.w, this.h);
-    const u = from(up);
-    cam.roll = Math.atan2(-dot(u, cam.right), dot(u, cam.up));
+    const m = FRAME_M[LEVELS[this.level].id], from = v => m ? rows(m, v) : v;
+    this.cam.dir = from(dir); this.cam.upv = from(up);
   }
 
   /** Back to the level's own starting view. */
@@ -465,7 +485,7 @@ class CosmosView {
     // Round the Earth, the camera turns with it as the time changes: the ground stays put and day and night sweep
     // across it (sunrise comes to you), rather than the continents sliding past a terminator that stays put.
     if (id === "earth" && this.turnMs != null && ms !== this.turnMs && len(this.cam.target) === 0) {
-      this.cam.yaw = ((this.cam.yaw + SIDEREAL_DEG_PER_MS * (ms - this.turnMs)) % 360 + 360) % 360;
+      this.cam.spin(SIDEREAL_DEG_PER_MS * (ms - this.turnMs));
       this.dirty = true;
     }
     this.turnMs = id === "earth" ? ms : null;
@@ -476,11 +496,6 @@ class CosmosView {
       if (p) { this.cam.target = p; this.dirty = true; }
       this.pinnedMs = ms;
     }
-    if (this.cam.roll) { // easing back to the level's own up after arriving from another level
-      const roll = this.cam.roll * Math.exp(-Math.max(0, t - (this.rollT ?? t)) / 350);
-      this.cam.roll = Math.abs(roll) < 2e-3 ? 0 : roll; this.dirty = true;
-    }
-    this.rollT = t;
     // The Earth turns, the Moon and satellites move, the beam eases: draw a few times a second, more while dragging.
     if (this.fade || this.dirty || t - this.lastDraw > 250 || Math.abs(ms - this.lastDrawnMs) > 6e4) {
       this.dirty = false; this.lastDraw = t; this.lastDrawnMs = ms;
@@ -1522,9 +1537,7 @@ class CosmosView {
       const p = pos(e), dx = p[0] - drag.at[0], dy = p[1] - drag.at[1];
       if (!drag.moved && Math.hypot(dx, dy) < 3) return;
       drag.moved = true; drag.at = p;
-      // Free to tumble over the poles; upside down, turning left and right goes the other way round so it follows the hand.
-      const cam = this.cam, flip = cosD(cam.pitch) < 0 ? -1 : 1;
-      cam.yaw -= dx * .3 * flip; cam.pitch = ((cam.pitch + dy * .3 + 180) % 360 + 360) % 360 - 180;
+      this.cam.turn(dx * .3, dy * .3);
       this.dirty = true;
     });
     el.addEventListener("pointerup", e => {
