@@ -56,7 +56,7 @@ const MOON_KM = 1737.4;
 const COLORS = {
   scope: "rgb(255,159,67)", scopeSlewing: "rgb(255,205,100)", sel: "rgb(80,230,140)", hud: "rgb(200,210,225)", hudBg: "rgba(10,14,22,.75)",
   orbit: "rgba(120,150,200,.45)", satOrbit: "rgba(120,170,230,.16)", sat: "rgb(170,200,255)", grid: "rgba(150,190,230,.16)",
-  horizon: "90,210,150", ocean: "rgb(38,86,128)", night: "rgba(4,8,18,.82)", label: "rgb(210,215,225)", dim: "rgb(140,150,170)",
+  horizon: "90,210,150", ground: "60,95,72", groundLine: "120,160,135", north: "210,80,70", ocean: "rgb(38,86,128)", night: "rgba(4,8,18,.82)", label: "rgb(210,215,225)", dim: "rgb(140,150,170)",
 };
 const FONT = '"Segoe UI", -apple-system, Roboto, sans-serif';
 
@@ -483,12 +483,12 @@ class CosmosView {
     this.hzM = this.sky.site ? M.eqToHz(this.sky.site.latitudeDeg, this.sky.site.longitudeDeg, ms) : null;
     const level = LEVELS[this.level].id, frameM = level === "earth" ? null : EQ_TO_ECL;
     // The horizon dome reaches as far as the eye can see: far past the Earth and the planets, round the sky behind
-    // them (so the sky that is up is shaded first, under everything); its edge only comes into view among the galaxies.
+    // them (so its floor, and from inside the sky, are shaded first, under everything); its edge only comes into view among the galaxies.
     const reach = this.eyeReach();
     const dome = level === "earth" ? { m: null, apex: this.sitePos(ms), R: reach.ly * LY_AU * EARTH_RADII_PER_AU, hidden: p => hides(cam, [0, 0, 0], 1, p) }
       : level === "system" && this.system ? { m: EQ_TO_ECL, apex: this.systemAt(ms).earth, R: reach.ly * LY_AU }
       : DEEP[level] ? { m: DEEP[level].m, apex: DEEP[level].origin, R: reach.ly / DEEP[level].unit } : null;
-    if (dome) this.drawDomeSky(dome);
+    if (dome) this.drawDomeBack(dome);
     if (level === "earth" || level === "system") this.drawStars(frameM);
     // The galaxies beyond the level, on the sky behind it (the Galaxies level has them all in place).
     if (level === "galaxy") this.drawSkyGalaxies(EQ_TO_GAL, o => o.distLy >= 1e6);
@@ -1308,25 +1308,52 @@ class CosmosView {
     return (alt, az) => { const e = M.applyT(this.hzM, M.hzVector(alt, az)); return add(apex, mul(frameM ? rows(frameM, e) : e, R)); };
   }
   /**
-   * From inside the horizon dome, the sky it covers, the part that is up, shaded faintly: one path of small
-   * patches (5° by 5°) of the dome in front of the camera, filled at once so they don't show seams.
+   * Under everything else, the parts of the horizon dome that are background: its floor, a disc in the horizon
+   * plane drawn as the Sky view draws the ground (range rings, spokes every 30°, north in red), so the dome reads as
+   * a solid half-ball seen from outside. From inside, where the floor runs out to the horizon all round, the half of
+   * the sky below it is shaded as ground, with the spokes meeting under you, and the half above faintly green.
    */
-  drawDomeSky({ m, apex, R }) {
-    if (!this.hzM || this.opts.horizonDome === false || len(sub(this.cam.pos, apex)) > R) return;
+  drawDomeBack({ m, apex, R }) {
+    if (!this.hzM || this.opts.horizonDome === false) return;
     const ctx = this.ctx, cam = this.cam, at = this.domePoint(m, apex, R), lim = (this.w + this.h) * 4;
+    const ok = q => q && Math.abs(q[0]) < lim && Math.abs(q[1]) < lim, all = () => true;
+    const spoke = az => az === 0 ? `rgba(${COLORS.north},.7)` : `rgba(${COLORS.groundLine},.45)`;
+    ctx.save(); ctx.lineWidth = 1;
+    if (len(sub(cam.pos, apex)) <= R) {
+      this.fillDome(at, az => this.skylineAt(az), () => 90, `rgba(${COLORS.horizon},.07)`);
+      this.fillDome(at, () => -90, az => this.skylineAt(az), `rgba(${COLORS.ground},.3)`);
+      for (let az = 0; az < 360; az += 30) {
+        ctx.strokeStyle = spoke(az);
+        this.polyline(Array.from({ length: 31 }, (_, i) => at(-90 * i / 30, az)), all);
+      }
+    } else {
+      const floor = k => Array.from({ length: 91 }, (_, i) => add(apex, mul(sub(at(0, i * 4), apex), k)));
+      const edge = floor(1).map(p => cam.project(p));
+      if (edge.every(ok)) {
+        ctx.beginPath(); edge.forEach((q, i) => i ? ctx.lineTo(q[0], q[1]) : ctx.moveTo(q[0], q[1])); ctx.closePath();
+        ctx.fillStyle = `rgba(${COLORS.ground},.35)`; ctx.fill();
+      }
+      ctx.strokeStyle = `rgba(${COLORS.groundLine},.45)`;
+      for (const k of [1 / 4, 1 / 2, 3 / 4]) this.polyline(floor(k), all);
+      for (let az = 0; az < 360; az += 30) { ctx.strokeStyle = spoke(az); this.polyline([apex, at(0, az)], all); }
+    }
+    ctx.restore();
+  }
+  /** Fills the dome (from inside) between two altitudes at each azimuth, as one path of 5° patches in front of the camera, so they show no seams. */
+  fillDome(at, lo, hi, color) {
+    const ctx = this.ctx, cam = this.cam, lim = (this.w + this.h) * 4, ok = q => q && Math.abs(q[0]) < lim && Math.abs(q[1]) < lim;
     const grid = [];
     for (let az = 0; az <= 360; az += 5) {
-      const lo = this.skylineAt(az);
-      grid.push(Array.from({ length: 19 }, (_, i) => cam.project(at(lo + (90 - lo) * i / 18, az))));
+      const a = lo(az), b = hi(az);
+      grid.push(Array.from({ length: 19 }, (_, i) => cam.project(at(a + (b - a) * i / 18, az))));
     }
     ctx.beginPath();
-    const ok = q => q && Math.abs(q[0]) < lim && Math.abs(q[1]) < lim;
     for (let j = 0; j + 1 < grid.length; j++) for (let i = 0; i < 18; i++) {
       const quad = [grid[j][i], grid[j + 1][i], grid[j + 1][i + 1], grid[j][i + 1]];
       if (!quad.every(ok)) continue;
       quad.forEach((q, k) => k ? ctx.lineTo(q[0], q[1]) : ctx.moveTo(q[0], q[1])); ctx.closePath();
     }
-    ctx.fillStyle = `rgba(${COLORS.horizon},.07)`; ctx.fill("nonzero");
+    ctx.fillStyle = color; ctx.fill("nonzero");
   }
   /**
    * The sky above the site's horizon at the time shown, as a dome over `apex` (the Earth, or the Sun when
