@@ -125,20 +125,46 @@ float terrain(vec3 b, float pix) {
 }
 
 // How far the map is drawn larger than it is: 0 while a pixel of it covers a screen pixel or so, 1 once it covers 4.
-// pix: a screen pixel's width, in radians on the body (b: the point in the body's own frame).
+// pix: a screen pixel's width, in radians on the body (b: the point in the body's own frame). Also sets gSmooth: 0
+// until a map pixel covers 3 screen pixels, 1 from 6 (see sharpMap).
+float gSmooth = 0.;
 float magnified(vec3 b, out float pix) {
   pix = max(length(fwidth(b)), 1e-7);
-  return smoothstep(1.5, 4., 6.2831853 / float(textureSize(uMap, 0).x) / pix);
+  float m = 6.2831853 / float(textureSize(uMap, 0).x) / pix;   // screen pixels to a map pixel
+  gSmooth = smoothstep(3., 6., m);
+  return smoothstep(1.5, 4., m);
 }
 
-// The map sharpened by k (the map less a blur of it), so that, drawn large, its edges stay crisp.
+// The map through a cubic B-spline rather than straight lines between its pixels: smooth, with no trace of the
+// pixels' grid (nor of the blocks the JPEG was saved in), from four of the GPU's linear samples placed to weigh up
+// the sixteen pixels round the point.
+vec3 smoothMap(vec2 uv) {
+  vec2 size = vec2(textureSize(uMap, 0)), t = uv * size - .5, f = fract(t);
+  t -= f;
+  vec2 f2 = f * f, f3 = f2 * f;
+  vec2 w0 = (1. - 3. * f + 3. * f2 - f3) / 6., w1 = (4. - 6. * f2 + 3. * f3) / 6.;
+  vec2 w2 = (1. + 3. * f + 3. * f2 - 3. * f3) / 6., w3 = f3 / 6.;
+  vec2 s0 = w0 + w1, s1 = w2 + w3;
+  vec2 p0 = (t - .5 + w1 / s0) / size, p1 = (t + 1.5 + w3 / s1) / size;
+  vec2 a = s0 / (s0 + s1);
+  // The full-size map (level 0): drawn this large it is the right one, and the sample points jump a pixel at each of
+  // the map's pixels, which would fool the GPU into a smaller one along those lines.
+  return mix(mix(textureLod(uMap, vec2(p1.x, p1.y), 0.).rgb, textureLod(uMap, vec2(p0.x, p1.y), 0.).rgb, a.x),
+             mix(textureLod(uMap, vec2(p1.x, p0.y), 0.).rgb, textureLod(uMap, vec2(p0.x, p0.y), 0.).rgb, a.x), a.y);
+}
+
+// The map sharpened by k (the map less a blur of it), so that, drawn large, its edges stay crisp. Drawn larger still
+// (gSmooth), sharpening only brings out the map's pixels and the JPEG's blocks: there it is the smooth map instead,
+// and the made-up detail does the rest.
 vec3 sharpMap(vec2 uv, float k) {
   vec3 c = texture(uMap, uv).rgb;
   if (k <= 0.) return c;
+  if (gSmooth >= 1.) return smoothMap(uv);
   vec2 d = 1. / vec2(textureSize(uMap, 0));
   vec3 blur = (texture(uMap, uv + vec2(d.x, 0.)).rgb + texture(uMap, uv - vec2(d.x, 0.)).rgb
              + texture(uMap, uv + vec2(0., d.y)).rgb + texture(uMap, uv - vec2(0., d.y)).rgb) * .25;
-  return max(c + 1.5 * k * (c - blur), 0.);
+  c = max(c + 1.5 * k * (c - blur), 0.);
+  return gSmooth > 0. ? mix(c, smoothMap(uv), gSmooth) : c;
 }
 
 // The Earth's land, given made-up terrain (not the sea, nor ice), fixed to the ground.
