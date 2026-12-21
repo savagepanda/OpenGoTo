@@ -71,6 +71,7 @@ uniform float uAmbient;    // how much of the night side shows
 uniform bool uDusty;       // airless and dusty (the Moon, Mercury): as bright at the limb as in the middle at full
 uniform sampler2D uMap;
 uniform bool uHasNight;
+uniform bool uDetail;      // the Earth: sharpen its map and add made-up terrain once its pixels show
 uniform sampler2D uNight;  // the Earth's lights at night
 uniform bool uHasRing;
 uniform sampler2D uRing;
@@ -101,6 +102,37 @@ float vnoise(vec3 x) {
              mix(mix(hash(i + vec3(0, 0, 1)), hash(i + vec3(1, 0, 1)), u.x), mix(hash(i + vec3(0, 1, 1)), hash(i + vec3(1, 1, 1)), u.x), u.y), u.z);
 }
 float fbm(vec3 x) { float v = 0., a = .5; for (int i = 0; i < 5; i++) { v += a * vnoise(x); x = x * 2.03 + 7.1; a *= .5; } return v / .97; }
+
+// Made-up terrain, -.5 to .5 or so: noise of cells from 13 km down to under 1 km, each size only once it is a few
+// pixels across (pix: a pixel's width in radians), so it never shimmers; ridged, so it reads as hills and valleys.
+float terrain(vec3 b, float pix) {
+  float v = 0., a = .5, f = 500.;
+  for (int i = 0; i < 5; i++) {
+    float w = 1. - smoothstep(.3, .55, f * pix);
+    if (w <= 0.) break;
+    float n = vnoise(b * f + float(i) * 7.13);
+    v += a * w * (mix(n, 1. - abs(2. * n - 1.), .5) - .5);
+    f *= 2.17; a *= .6;
+  }
+  return v;
+}
+
+// The Earth's day map: once a pixel of it covers a few of the screen's, sharpened (the map less a blur of it) and
+// given made-up terrain on land (not the sea, nor ice much), fixed to the ground. Far out it is the map as it is.
+vec3 dayMap(vec2 uv, vec3 b) {
+  vec3 c = texture(uMap, uv).rgb;
+  vec2 size = vec2(textureSize(uMap, 0));
+  float pix = max(length(fwidth(b)), 1e-7);                 // a screen pixel, in radians
+  float k = smoothstep(1.5, 4., 6.2831853 / size.x / pix);   // how many screen pixels a map pixel covers
+  if (k <= 0.) return c;
+  vec2 d = 1. / size;
+  vec3 blur = (texture(uMap, uv + vec2(d.x, 0.)).rgb + texture(uMap, uv - vec2(d.x, 0.)).rgb
+             + texture(uMap, uv + vec2(0., d.y)).rgb + texture(uMap, uv - vec2(0., d.y)).rgb) * .25;
+  c = max(c + 1.5 * k * (c - blur), 0.);
+  // Land: greener or redder than blue (the sea is blue); not ice, which is whitish with as much blue as red.
+  float land = smoothstep(-.01, .05, (c.r + c.g) * .5 - c.b) * (1. - smoothstep(.55, .8, c.b) * smoothstep(-.06, 0., c.b - c.r));
+  return c * (1. + k * land * 2.2 * terrain(b, pix));
+}
 
 // Towns: a lattice of cells, each lit (a town at a random spot in it) with probability p, each town a soft dot of
 // random size and brightness, bigger where the land is denser (n) so a city's dots run together. Divided by what it
@@ -177,7 +209,7 @@ void main() {
     globeDepth = dot(p, d);
     vec2 uv = mapAt(pS);
     vec3 n = normalize(S(pS));
-    vec3 col = texture(uMap, uv).rgb;
+    vec3 col = uDetail ? dayMap(uv, uBody * pS) : texture(uMap, uv).rgb;
     float mu = max(dot(n, -d), 0.);
     if (uMode == 1) {
       // A warm white with a little of the map's granulation, darker towards the limb as it looks.
@@ -245,7 +277,7 @@ class GlobeRenderer {
     gl.linkProgram(prog);
     if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(prog));
     this.u = {};
-    for (const n of ["uL", "uPole", "uK", "uBody", "uSun", "uMode", "uAmbient", "uDusty", "uMap", "uHasNight", "uNight", "uHasRing", "uRing", "uRingR", "uHasClouds", "uCloudA", "uCloudB", "uCloudMix", "uCloudGrid"])
+    for (const n of ["uL", "uPole", "uK", "uBody", "uSun", "uMode", "uAmbient", "uDusty", "uMap", "uHasNight", "uDetail", "uNight", "uHasRing", "uRing", "uRingR", "uHasClouds", "uCloudA", "uCloudB", "uCloudMix", "uCloudGrid"])
       this.u[n] = gl.getUniformLocation(prog, n);
     this.buf = gl.createBuffer();
     this.aPos = gl.getAttribLocation(prog, "aPos"); this.aRay = gl.getAttribLocation(prog, "aRay");
@@ -382,6 +414,7 @@ class GlobeRenderer {
     gl.uniform1i(u.uDusty, b.dusty ? 1 : 0);
     gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, map); gl.uniform1i(u.uMap, 0);
     gl.uniform1i(u.uHasNight, night && opts.lights !== false ? 1 : 0);
+    gl.uniform1i(u.uDetail, name === "Earth" ? 1 : 0);
     gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, night || map); gl.uniform1i(u.uNight, 1);
     gl.uniform1i(u.uHasRing, ring ? 1 : 0);
     gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D, ring || map); gl.uniform1i(u.uRing, 2);
