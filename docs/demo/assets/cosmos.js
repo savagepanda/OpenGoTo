@@ -661,10 +661,7 @@ class CosmosView {
     }
     if (sunDir && !mapped) drawSphere(ctx, cam, [0, 0, 0], 1, sunDir, null, COLORS.night); // (the map is lit already)
     // A thin glow of air round the edge.
-    // (Clear inside: a radial gradient fills within its inner circle with its first colour.)
-    const g = ctx.createRadialGradient(disc.x, disc.y, disc.r * .9, disc.x, disc.y, disc.r * 1.06);
-    g.addColorStop(0, "rgba(120,180,255,0)"); g.addColorStop(.62, "rgba(120,180,255,.35)"); g.addColorStop(1, "rgba(120,180,255,0)");
-    ctx.fillStyle = g; ctx.beginPath(); ctx.arc(disc.x, disc.y, disc.r * 1.06, 0, Math.PI * 2); ctx.fill();
+    drawAir(ctx, cam, [0, 0, 0], 1);
     // The major cities, once the globe is big enough (more as it grows), but not where the Moon is in front.
     this.marks(cam, [0, 0, 0], 1, "Earth", { ms, gmst, sun: sunDir, hidden });
   }
@@ -1458,6 +1455,41 @@ function hides(cam, c, r, p) {
  * side, bounded by the part of the terminator in view and the dark part of the outline. Worked out on the
  * sphere and projected, so it stays right close up. Returns its screen centre and radius, or null.
  */
+/**
+ * A glow of air round a globe's edge: rings between the outlines of shells round it, from .9 to 1.06 of its radius,
+ * brightest just inside the edge. Each outline is where the lines of sight graze its shell, so the glow follows the
+ * edge as drawn: close in, that is further out than the centre's distance alone would put it, and off the middle of
+ * the view it is an oval. A shell the camera is inside, or one reaching behind it, is left out.
+ */
+function drawAir(ctx, cam, c, r) {
+  const toCam = sub(cam.pos, c), D = len(toCam), e = mul(toCam, 1 / D), [u, v] = basis(e), N = 120;
+  const outline = k => {
+    const R = r * k;
+    if (R >= D * .999) return null;
+    const sc = add(c, mul(e, R * R / D)), rs = R * Math.sqrt(1 - R * R / (D * D)), pts = [];
+    for (let i = 0; i < N; i++) {
+      const a = i / N * Math.PI * 2, q = cam.project(add(sc, add(mul(u, rs * Math.cos(a)), mul(v, rs * Math.sin(a)))));
+      if (!q) return null;
+      pts.push(q);
+    }
+    return pts;
+  };
+  // How bright the air is at k radii: nothing at .9, most at .997, nothing again at 1.06.
+  const glow = k => k < .997 ? (k - .9) / .097 : (1.06 - k) / .063;
+  const steps = 32, ks = Array.from({ length: steps + 1 }, (_, i) => .9 + .16 * i / steps), rings = ks.map(outline);
+  ctx.save();
+  for (let i = 0; i < steps; i++) {
+    const inner = rings[i], outer = rings[i + 1];
+    if (!inner || !outer) continue;
+    ctx.beginPath();
+    outer.forEach((q, j) => j ? ctx.lineTo(q[0], q[1]) : ctx.moveTo(q[0], q[1])); ctx.closePath();
+    inner.forEach((q, j) => j ? ctx.lineTo(q[0], q[1]) : ctx.moveTo(q[0], q[1])); ctx.closePath();
+    ctx.fillStyle = `rgba(120,180,255,${(.35 * Math.max(0, glow((ks[i] + ks[i + 1]) / 2))).toFixed(3)})`;
+    ctx.fill("evenodd");
+  }
+  ctx.restore();
+}
+
 function drawSphere(ctx, cam, c, r, sun, day, night) {
   const q = cam.project(c);
   if (!q) return null;
