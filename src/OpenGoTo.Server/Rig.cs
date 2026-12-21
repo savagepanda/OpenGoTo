@@ -11,6 +11,7 @@ namespace OpenGoTo.Server;
 public sealed class Rig : IAsyncDisposable
 {
     private readonly ILogger _log;
+    private readonly SessionLogFile _logFile;
     private readonly CancellationTokenSource _closing = new();
 
     private Rig(string id, string folder, SessionContext context, TelescopeSession session, ILogger log)
@@ -23,6 +24,8 @@ public sealed class Rig : IAsyncDisposable
         Bridge = new SessionPhoneBridge(session, context);
         Api = new PhoneApi(Bridge, session.Settings.PhoneKey);
         _log = log;
+        _logFile = new SessionLogFile(folder);
+        _logFile.Write(new LogEntry(DateTime.Now, $"--- OpenGoTo {OpenGoTo.Core.AppInfo.Version} started ---", false));
         session.Log.CollectionChanged += OnLog;
         Api.Start();
     }
@@ -72,6 +75,7 @@ public sealed class Rig : IAsyncDisposable
         if (e.Action != NotifyCollectionChangedAction.Add || e.NewItems is null) return;
         foreach (LogEntry entry in e.NewItems)
         {
+            _logFile.Write(entry);
             if (entry.IsError) _log.LogWarning("[{Rig}] {Message}", Id, entry.Message);
             else _log.LogInformation("[{Rig}] {Message}", Id, entry.Message);
         }
@@ -94,6 +98,7 @@ public sealed class Rig : IAsyncDisposable
             _log.LogWarning("[{Rig}] The telescope did not shut down in time.", Id);
         }
         Session.Log.CollectionChanged -= OnLog;
+        _logFile.Write(new LogEntry(DateTime.Now, "--- stopped ---", false));
         Bridge.Dispose();
         Context.Dispose();
     }
