@@ -273,9 +273,6 @@ public sealed class AppSettings
     /// <summary>Whether the video picture is mirrored left to right (before turning).</summary>
     public bool VideoMirror { get; set; }
 
-    /// <summary>Whether the video picture is mirrored top to bottom (before turning).</summary>
-    public bool VideoFlip { get; set; }
-
     /// <summary>How long a planet recording runs (s).</summary>
     public int PlanetClipSec { get; set; } = 60;
 

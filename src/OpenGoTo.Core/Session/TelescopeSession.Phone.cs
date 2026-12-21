@@ -129,8 +129,9 @@ public partial class TelescopeSession
     /// GoTo where the phone points, whether or not anything is catalogued there. <paramref name="track"/>:
     /// one of a stream of updates while GoTo here is held, so the telescope follows something moving
     /// (with direct motor control) or is sent to it again as it moves (with a hand controller).
+    /// <paramref name="who"/> and <paramref name="what"/> say in the log and the follow status what asked for it and what it is.
     /// </summary>
-    internal async Task<PhoneResult> PhoneAimAsync(double altDeg, double azDeg, bool track)
+    internal async Task<PhoneResult> PhoneAimAsync(double altDeg, double azDeg, bool track, string who = "Phone", string what = "where the phone points")
     {
         if (_mount is not { } mount) return new(false, "The server isn't connected to the telescope.");
         bool aligned = mount is AuxMount aux ? aux.Alignment.IsAligned : _lastStatus?.IsAligned ?? false;
@@ -155,16 +156,17 @@ public partial class TelescopeSession
                 // Move the spot being followed, unless it is a tap far from it (then a fast slew gets there sooner).
                 if (followingPoint && (track || _pointed!.LookAt(now) is { } was && was.Horizontal.SeparationTo(hz) < 5))
                 {
-                    _pointed!.Update(hz, track, now);
+                    _pointed!.Name = what;
+                    _pointed.Update(hz, track, now);
                     return new(true, track ? "" : "The telescope stays there.");
                 }
-                var target = new PointedTarget();
+                var target = new PointedTarget { Name = what };
                 target.Update(hz, track, now);
                 var limits = FollowLimits with { MinAltDeg = PointedMinAltDeg, Skyline = null, BelowHorizonOk = true };
                 await mount.StartFollowingAsync(target, limits);
                 _pointed = target;
                 UpdateFollowState();
-                AddLog($"Phone: slewing to where the phone points (alt {apparent.AltDeg:0.0}°, az {apparent.AzDeg:0.0}°).");
+                AddLog($"{who}: slewing to {what} (alt {apparent.AltDeg:0.0}°, az {apparent.AzDeg:0.0}°).");
                 return new(true, track
                     ? "Slewing there, then following where you point. Let go to stop."
                     : "Slewing there. The telescope stays on that spot until you GoTo something else or press STOP.");
@@ -178,7 +180,7 @@ public partial class TelescopeSession
             _pointedGoto = track ? hz : null;
             _pointedGotoUtc = now;
             if (!first) return new(true, "");
-            AddLog($"Phone: slewing to where the phone points (alt {apparent.AltDeg:0.0}°, az {apparent.AzDeg:0.0}°).");
+            AddLog($"{who}: slewing to {what} (alt {apparent.AltDeg:0.0}°, az {apparent.AzDeg:0.0}°).");
             return new(true, (track ? "Slewing there, and again each time you point somewhere new. " : "Slewing there. ") +
                 "The telescope then tracks the stars, so something on the ground slowly drifts away: turn tracking off on the Scope tab to stay on it.");
         }

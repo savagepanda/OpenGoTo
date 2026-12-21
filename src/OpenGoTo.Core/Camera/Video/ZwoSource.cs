@@ -37,6 +37,9 @@ public sealed class ZwoSource : VideoSourceBase
 
     public override string Description => _name;
 
+    /// <summary>The sensor's pixel size: the video is never binned (each mode is a box cut from the sensor).</summary>
+    public override double? PixelSizeUm => _info is { PixelSizeUm: > 0 } info ? info.PixelSizeUm : null;
+
     /// <summary>The ZWO cameras plugged in; empty when ZWO's library isn't installed.</summary>
     public static List<VideoDeviceInfo> List(IAsiApi? api = null)
     {

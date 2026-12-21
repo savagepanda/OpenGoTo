@@ -275,13 +275,18 @@ class MiniMap {
       const onDot = !this.onTap && Math.hypot(x - at[0], y - at[1]) < 12;
       drag = { onDot, x, y, centre: this.centre(), moved: false };
       cv.setPointerCapture(e.pointerId);
-      this.el.classList.add("dragging");
     });
     cv.addEventListener("pointermove", e => {
-      if (!drag) return;
+      // A crosshair over the map, a pointing hand over its buttons; the closed hand only while dragging.
+      if (!drag) {
+        const [hx, hy] = pos(e);
+        cv.classList.toggle("on-button", this.buttons.some(b => hx >= b.x && hx <= b.x + b.w && hy >= b.y && hy <= b.y + b.h));
+        return;
+      }
       const [x, y] = pos(e);
       if (Math.hypot(x - drag.x, y - drag.y) > 3) drag.moved = true;
       if (!drag.moved) return;
+      this.el.classList.add("dragging");
       if (drag.onDot) {
         const [lat, lon] = this.fromScreen(x, y);
         this.pending = { lat, lon };
@@ -301,6 +306,7 @@ class MiniMap {
       end();
     });
     cv.addEventListener("pointercancel", end);
+    cv.addEventListener("pointerleave", () => cv.classList.remove("on-button"));
     cv.addEventListener("dblclick", e => {
       const [x, y] = pos(e);
       if (this.buttons.some(b => x >= b.x && x <= b.x + b.w && y >= b.y && y <= b.y + b.h)) return;

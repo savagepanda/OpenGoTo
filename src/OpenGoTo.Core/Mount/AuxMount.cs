@@ -227,6 +227,58 @@ public sealed class AuxMount : IMount
         }
     }
 
+    /// <summary>The lowest the tube may be turned to by <see cref="MoveByAsync"/>: something on the ground seen from above is a little below level.</summary>
+    public const double MoveByMinAltDeg = -10;
+
+    /// <summary>
+    /// Turns the telescope <paramref name="upDeg"/> up and <paramref name="rightDeg"/> to the right (across the view,
+    /// towards larger azimuth) from where it points, by the motors' own angles, so it needs no alignment: before one,
+    /// the motors' angles are all there is. A degree across is more azimuth the higher the tube points, and the motor
+    /// altitude stands for the tube's (it is, near enough, if the mount started level). The telescope then holds still:
+    /// without an alignment it can't track the sky.
+    /// </summary>
+    public async Task MoveByAsync(double upDeg, double rightDeg, CancellationToken ct)
+    {
+        var (motorAz, motorAlt) = await GetMotorAnglesAsync(ct).ConfigureAwait(false);
+        double alt = motorAlt + upDeg;
+        if (upDeg > 0 && alt > MaxGotoAltitudeDeg)
+            throw new InvalidOperationException($"That is above the GoTo limit of {MaxGotoAltitudeDeg:0}° (too close to overhead).");
+        if (upDeg < 0 && alt < MoveByMinAltDeg)
+            throw new InvalidOperationException($"That is more than {-MoveByMinAltDeg:0}° below level: too low to point the telescope at.");
+        double cosAlt = Math.Max(Math.Cos(motorAlt * Math.PI / 180), 0.05);
+        double az = motorAz + Alignment.AzimuthSign * rightDeg / cosAlt;
+
+        await StopFollowingAsync().ConfigureAwait(false);
+        await StopGotoAsync().ConfigureAwait(false);
+        await StopMotionAsync(ct).ConfigureAwait(false);
+        _track = null;
+        _gotoCts = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);
+        var token = _gotoCts.Token;
+        _gotoTask = Task.Run(() => RunMoveAsync(DegreesToSteps(az), DegreesToSteps(alt), token), CancellationToken.None);
+    }
+
+    private async Task RunMoveAsync(int azSteps, int altSteps, CancellationToken ct)
+    {
+        try
+        {
+            // Fast there, then a slow approach to settle exactly.
+            foreach (byte command in new[] { AuxCommand.GotoFast, AuxCommand.GotoSlow })
+            {
+                await GotoStepsAsync(command, azSteps, altSteps, ct).ConfigureAwait(false);
+                await WaitForSlewDoneAsync(TimeSpan.FromMinutes(1), ct).ConfigureAwait(false);
+            }
+            _lastGuideRate[0] = _lastGuideRate[1] = int.MinValue;
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+        }
+        catch (Exception ex)
+        {
+            Log?.Invoke(this, $"The move failed: {ex.Message}");
+            try { await StopMotionAsync(CancellationToken.None).ConfigureAwait(false); } catch (Exception) { }
+        }
+    }
+
     private (int az, int alt) TargetSteps(EquatorialCoordinates target)
     {
         var hz = Transforms.ToHorizontal(target, _site(), _clock());

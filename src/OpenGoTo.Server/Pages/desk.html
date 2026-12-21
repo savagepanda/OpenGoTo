@@ -333,8 +333,8 @@
                 <label for="vidExposure">Exposure</label><input id="vidExposure" type="number" min="0.05" step="1"><span id="vidExposureNote" class="muted small">ms; 5-15 for planets</span>
                 <label for="vidGain">Gain</label><input id="vidGain" type="number" step="1"><span id="vidGainNote" class="muted small">raise it until Peak reads 60-80%</span>
                 <label for="vidMode">Mode</label><select id="vidMode"></select><span id="vidModeNote" class="muted small"></span>
-                <label for="vidRotate">Picture</label><select id="vidRotate"><option value="0">As the camera sends it</option><option value="90">Turned 90° clockwise</option><option value="180">Upside down (180°)</option><option value="270">Turned 90° anticlockwise</option></select><span class="mirrors"><label class="check small" title="A diagonal mirrors the view left to right"><input id="vidMirror" type="checkbox"> Mirror left to right</label><label class="check small" title="For a camera upside down in a diagonal"><input id="vidFlip" type="checkbox"> Mirror top to bottom</label></span>
-                <label for="vidPixel" class="vid-planet-row">Pixel size</label><input id="vidPixel" type="number" min="0" max="30" step="0.01" class="vid-planet-row"><span class="muted small vid-planet-row">µm, for the scale check; look up the sensor</span>
+                <label for="vidRotate">Picture</label><select id="vidRotate"><option value="0">As the camera sends it</option><option value="90">Turned 90° clockwise</option><option value="180">Upside down (180°)</option><option value="270">Turned 90° anticlockwise</option></select><label class="check small"><input id="vidMirror" type="checkbox"> Mirror left to right <span class="muted">(a diagonal mirrors the view)</span></label>
+                <label for="vidPixel">Pixel size</label><input id="vidPixel" type="number" min="0" max="30" step="0.01"><span id="vidPixelNote" class="muted small">µm: look up the sensor</span>
               </div>
               <p id="vidDesc" class="muted small"></p>
               <p id="vidError" class="small err" hidden></p>

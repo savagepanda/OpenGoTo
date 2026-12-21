@@ -142,6 +142,9 @@ public interface IVideoSource : IAsyncDisposable
     /// <summary>Frames dropped because the reader fell behind.</summary>
     long Dropped { get; }
 
+    /// <summary>The size of a picture pixel on the sensor (µm), when the camera says (known once opened); null otherwise.</summary>
+    double? PixelSizeUm => null;
+
     event EventHandler<Exception>? ConnectionLost;
 }
 
@@ -170,6 +173,7 @@ public abstract class VideoSourceBase : IVideoSource
     public VideoMode? Mode { get; protected set; }
     public ChannelReader<VideoFrame> Frames => _frames.Reader;
     public long Dropped => Interlocked.Read(ref _dropped);
+    public virtual double? PixelSizeUm => null;
     public event EventHandler<Exception>? ConnectionLost;
 
     public abstract Task OpenAsync(CancellationToken ct);

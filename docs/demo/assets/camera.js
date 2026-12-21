@@ -38,7 +38,19 @@ const cameraPage = (() => {
     sel.value = value;
   }
 
+  // A number box whose spinner the mouse is holding down. The panel stands still until it is let go: a warning
+  // coming or going above the box would move it under the mouse, and the held "up" would become "down".
+  let held = null;
+  document.addEventListener("pointerdown", e => {
+    if (e.button === 0 && e.target instanceof HTMLInputElement && e.target.type === "number" && e.target.closest("#camOn")) held = e.target;
+  }, true);
+  const letGo = () => { if (held) { held = null; render(); } };
+  window.addEventListener("pointerup", letGo, true);
+  window.addEventListener("pointercancel", letGo, true);
+  window.addEventListener("blur", letGo);
+
   function render() {
+    if (held) return;
     const c = S && S.camera;
     sky.setCameraFrame(c && c.connected && c.fieldWidthDeg ? { widthDeg: c.fieldWidthDeg, heightDeg: c.fieldHeightDeg } : null);
     $("camOff").hidden = !!c;
@@ -187,6 +199,60 @@ const cameraPage = (() => {
     $("vidImg").src = url || "data:image/gif;base64,R0lGODlhAQABAAAAACw=";
   }
 
+  // --- moving the telescope from the picture ---
+  // Drag the live video: what is under the mouse goes where it is let go, and the telescope turns to make it so.
+  // The picture follows the mouse until then. A double-click brings a spot to the middle. Escape lets go without moving.
+  let canMove = false, pull = null;
+  const vid = $("vidImg");
+  vid.draggable = false;
+
+  /** Camera pixels per pixel on screen (in full screen the picture may not fill its box). */
+  function cameraPx() {
+    const r = vid.getBoundingClientRect();
+    return vid.naturalWidth && r.width && r.height ? Math.max(vid.naturalWidth / r.width, vid.naturalHeight / r.height) : 0;
+  }
+
+  function moveBy(dx, dy) {
+    const k = cameraPx();
+    if (!k || (!dx && !dy)) return;
+    // An error shows in red; a note (the first move before aligning) as an ordinary message.
+    api("desk/camera/move", { dx: dx * k, dy: dy * k }).then(r => { report(r); if (r && r.ok && r.message) toast(r.message); }).catch(fail);
+  }
+
+  function endPull(send) {
+    if (!pull) return;
+    const p = pull;
+    pull = null;
+    vid.style.transform = "";
+    $("vidView").classList.remove("pulling");
+    if (send && p.moved) moveBy(p.dx, p.dy);
+  }
+
+  vid.addEventListener("pointerdown", e => {
+    if (!canMove || e.button !== 0) return;
+    e.preventDefault();
+    pull = { id: e.pointerId, x: e.clientX, y: e.clientY, dx: 0, dy: 0, moved: false };
+    vid.setPointerCapture(e.pointerId);
+  });
+  vid.addEventListener("pointermove", e => {
+    if (!pull || e.pointerId !== pull.id) return;
+    pull.dx = e.clientX - pull.x;
+    pull.dy = e.clientY - pull.y;
+    if (!pull.moved && Math.hypot(pull.dx, pull.dy) < 5) return;
+    pull.moved = true;
+    $("vidView").classList.add("pulling");
+    vid.style.transform = `translate(${pull.dx}px, ${pull.dy}px)`;
+  });
+  vid.addEventListener("pointerup", e => { if (pull && e.pointerId === pull.id) endPull(true); });
+  vid.addEventListener("pointercancel", () => endPull(false));
+  vid.addEventListener("lostpointercapture", () => endPull(false));
+  document.addEventListener("keydown", e => { if (e.key === "Escape" && pull) { e.preventDefault(); endPull(false); } });
+  vid.addEventListener("dblclick", e => {
+    if (!canMove) return;
+    const r = vid.getBoundingClientRect();
+    moveBy(r.left + r.width / 2 - e.clientX, r.top + r.height / 2 - e.clientY);
+  });
+
   function bytes(n) {
     return n >= 1e9 ? (n / 1e9).toFixed(1) + " GB" : Math.max(1, Math.round(n / 1e6)) + " MB";
   }
@@ -226,6 +292,11 @@ const cameraPage = (() => {
   function renderPlanets(c, v, day) {
     $("vidImg").hidden = !v.connected;
     $("vidEmpty").hidden = v.connected;
+    canMove = v.connected && !v.recording;
+    if (!canMove) endPull(false);
+    $("vidView").classList.toggle("movable", canMove);
+    vid.title = canMove ? "Drag the picture to move the telescope: what you grab goes where you let go. Double-click to bring a spot to the middle.\n"
+      + "It takes the picture's top as up in the sky: if the telescope goes the wrong way, set Turn and Mirror so the picture looks as the eye sees it." : "";
     setText("vidEmpty", c.busy ? "Connecting the camera…" : c.on ? "Starting the video…" : "Connect the camera above.");
     $("vidZoom").classList.toggle("on", zoom);
     $("vidZoom").disabled = !v.connected;
@@ -301,7 +372,6 @@ const cameraPage = (() => {
     $("vidMode").disabled = !v.connected || v.recording;
     setVal($("vidRotate"), String(v.rotation));
     setCheck($("vidMirror"), v.mirror);
-    setCheck($("vidFlip"), v.flip);
     $("vidTurn").disabled = !v.connected;
     setText("vidModeNote", !v.connected ? "" : day ? "a smaller size cut from the middle magnifies more"
       : "the largest size the camera sends at 30 fps or more is usually best");
@@ -320,7 +390,10 @@ const cameraPage = (() => {
       $("vidGain").placeholder = v.gainDefault != null ? String(v.gainDefault) : "";
       setText("vidGainNote", (v.gainMax != null ? `${v.gainMin}-${v.gainMax}; ` : "") + "raise it until Peak reads 60-80%");
     }
+    // The pixel size gives the scale, for dragging the picture (and the planet's scale check). A ZWO camera says its own.
     setVal($("vidPixel"), v.pixelSizeUm > 0 ? v.pixelSizeUm : "");
+    $("vidPixel").placeholder = v.cameraPixelUm != null ? String(v.cameraPixelUm) : "";
+    setText("vidPixelNote", v.cameraPixelUm != null ? "µm; only if the camera's is wrong" : "µm: look up the sensor (e.g. 2.9 for an IMX585); for dragging the picture");
     setText("vidDesc", v.connected ? v.description
       : !v.supported ? "Video works on Windows and Linux; macOS isn't supported yet. The simulated camera works anywhere." : "");
     $("vidError").hidden = !v.error || !!c.error;
@@ -414,7 +487,6 @@ const cameraPage = (() => {
   $("vidTurn").onclick = () => { const v = S.camera && S.camera.video; if (v) setValues({ videoRotation: (v.rotation + 90) % 360 }); };
   onSet("vidRotate", "videoRotation", el => +el.value);
   onSet("vidMirror", "videoMirror", el => el.checked);
-  onSet("vidFlip", "videoFlip", el => el.checked);
   $("vidZoom").onclick = () => { zoom = !zoom; render(); };
   $("vidFull").onclick = fullScreen("vidView");
   $("vidRecord").onclick = () => command("recordPlanet");

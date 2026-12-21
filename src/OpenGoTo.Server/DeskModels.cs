@@ -99,7 +99,7 @@ public sealed record DeskCamera(
 public sealed record DeskVideo(
     bool Supported, bool Connected, string Description, string State, string Error, string Device, string? ModeNow,
     IReadOnlyList<DeskVideoMode> Modes, double ExposureMs, int Gain, double? ExposureMinMs, double? ExposureMaxMs,
-    int? GainMin, int? GainMax, int? GainDefault, double PixelSizeUm, int Rotation, bool Mirror, bool Flip,
+    int? GainMin, int? GainMax, int? GainDefault, double PixelSizeUm, int Rotation, bool Mirror,
     double Fps, double? ModeFps, long Dropped, double? PeakPercent, double? DiscPx, double? ArcsecPerPx, string ScaleWarning,
     bool Recording, double Progress, int Graded, int Kept, int Skipped, int? CropSize,
     int ClipSec, double KeepPercent, bool SaveClip, long? ClipBytes, bool CorrectDispersion,
@@ -108,7 +108,9 @@ public sealed record DeskVideo(
     // Daytime: the exposure and gain it set by itself.
     double? DayExposureMs, int? DayGain,
     // The focus meter: how sharp the middle of the picture is now, and the best since it was reset.
-    double? Focus, double? FocusBest);
+    double? Focus, double? FocusBest,
+    // The pixel size the camera gives (a ZWO camera does), used when none is typed in.
+    double? CameraPixelUm);
 
 /// <summary>A video mode the camera offers: its key (for the setting) and how it reads.</summary>
 public sealed record DeskVideoMode(string Key, string Text);

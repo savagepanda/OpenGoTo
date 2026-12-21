@@ -6,6 +6,8 @@ using OpenGoTo.Core.Camera.Video;
 using OpenGoTo.Core.Catalog;
 using OpenGoTo.Core.Imaging;
 using OpenGoTo.Core.Imaging.Planetary;
+using OpenGoTo.Core.Mount;
+using OpenGoTo.Core.Phone;
 
 namespace OpenGoTo.Core.Session;
 
@@ -179,14 +181,7 @@ public partial class TelescopeSession
         set { if (SetCameraSetting(value, _settings.VideoMirror, x => _settings.VideoMirror = x)) ForgetLivePicture(); }
     }
 
-    /// <summary>Whether the live picture is mirrored top to bottom (a camera upside down in a diagonal).</summary>
-    public bool VideoFlip
-    {
-        get => _settings.VideoFlip;
-        set { if (SetCameraSetting(value, _settings.VideoFlip, x => _settings.VideoFlip = x)) ForgetLivePicture(); }
-    }
-
-    private PictureTurn Turn => new(_settings.VideoRotation, _settings.VideoMirror, _settings.VideoFlip);
+    private PictureTurn Turn => new(_settings.VideoRotation, _settings.VideoMirror);
 
     /// <summary>The next live picture is made afresh (it is turned differently now).</summary>
     private void ForgetLivePicture()
@@ -611,12 +606,87 @@ public partial class TelescopeSession
         return body is SolarSystemBody.Saturn ? null : body;
     }
 
-    /// <summary>The scale the sensor and focal length give (″/px), when the pixel size is known.</summary>
+    /// <summary>The pixel size the camera gives for its video (a ZWO camera does; a webcam doesn't), while it is on.</summary>
+    public double? VideoCameraPixelUm => IsVideoConnected ? _video?.PixelSizeUm : null;
+
+    /// <summary>The scale the sensor and focal length give (″/px), when the pixel size is known: as typed in, else the camera's own.</summary>
     private double? ExpectedArcsecPerPx()
     {
-        double um = _video is SimulatedVideoSource ? 2.0 : _settings.VideoPixelSizeUm;
+        double um = _video is SimulatedVideoSource ? 2.0
+            : _settings.VideoPixelSizeUm > 0 ? _settings.VideoPixelSizeUm : _video?.PixelSizeUm ?? 0;
         double focal = _settings.TelescopeFocalLengthMm * _settings.ReducerFactor;
         return um > 0 && focal > 0 ? 206.265 * um / focal : null;
+    }
+
+    /// <summary>The live video's scale (″/px): measured from the planet when there is one, else from the pixel size and focal length.</summary>
+    public double? VideoArcsecPerPx => VideoStats.ArcsecPerPx ?? ExpectedArcsecPerPx();
+
+    /// <summary>
+    /// Moves the telescope by a drag on the live video: what was under the mouse moves <paramref name="dxPx"/> camera
+    /// pixels right and <paramref name="dyPx"/> down, as if the picture were pulled. Takes the picture as the eye sees
+    /// it, top towards the zenith and not mirrored, which Turn and Mirror are there to make it. In Daytime the
+    /// telescope then stays on the spot (it is on the ground); otherwise it tracks the sky there. A WiFi/AUX mount
+    /// not aligned yet is turned by its motors' own angles instead, and then holds still.
+    /// The answer's message is for showing: empty when the move just goes ahead.
+    /// </summary>
+    public async Task<PhoneResult> MoveByPictureAsync(double dxPx, double dyPx)
+    {
+        if (!double.IsFinite(dxPx) || !double.IsFinite(dyPx)) return new(false, "Bad move.");
+        if (_mount is null) return new(false, "Connect to the telescope first.");
+        if (IsRecording) return new(false, "Wait for the recording to finish before moving the telescope.");
+        if (VideoArcsecPerPx is not { } scale)
+            return new(false, _settings.TelescopeFocalLengthMm <= 0
+                ? "Enter the telescope's focal length (Settings, Telescope and eyepieces), so a drag knows how far to move."
+                : "Enter the camera's Pixel size (under Video; look up the sensor), so a drag knows how far to move.");
+        double upDeg = dyPx * scale / 3600, rightDeg = -dxPx * scale / 3600;
+        if (_mount is AuxMount { Alignment.IsAligned: false } aux) return await MoveUnalignedAsync(aux, upDeg, rightDeg);
+        if (TelescopePosition is not { } at) return new(false, "The telescope hasn't said where it points yet.");
+        var target = OffsetBy(at, upDeg, rightDeg);
+        if (IsDaytime)
+        {
+            var r = await PhoneAimAsync(target.AltDeg + Transforms.RefractionDeg(target.AltDeg), target.AzDeg, track: false, "Camera", "the spot picked in the camera's picture");
+            return r.Ok ? new(true, "") : r;
+        }
+        int logged = LogSeq;
+        await SlewToPositionAsync(Transforms.ToEquatorial(target, Site, DateTime.UtcNow));
+        // The slew says what went wrong in the log (it may have asked about the Sun or the skyline first).
+        return Log.Take(Math.Max(0, LogSeq - logged)).FirstOrDefault(e => e.IsError) is { } error ? new(false, error.Message) : new(true, "");
+    }
+
+    private bool _toldUnalignedMove;
+
+    /// <summary>A drag before the WiFi/AUX mount is aligned: the motors turn by the angle dragged, and the telescope then holds still.</summary>
+    private async Task<PhoneResult> MoveUnalignedAsync(AuxMount aux, double upDeg, double rightDeg)
+    {
+        try
+        {
+            await aux.MoveByAsync(upDeg, rightDeg, Timeout(10));
+        }
+        catch (InvalidOperationException ex)
+        {
+            return new(false, ex.Message);
+        }
+        catch (Exception ex) when (ex is TimeoutException or OperationCanceledException or IOException)
+        {
+            AddLog($"The telescope did not respond: {ex.Message}", isError: true);
+            return new(false, "The telescope did not respond.");
+        }
+        string Arcmin(double deg) => $"{Math.Abs(deg) * 60:0.#}′";
+        AddLog($"Camera: turning the telescope {Arcmin(upDeg)} {(upDeg >= 0 ? "up" : "down")} and {Arcmin(rightDeg)} {(rightDeg >= 0 ? "right" : "left")} by its motors (not aligned).");
+        if (_toldUnalignedMove) return new(true, "");
+        _toldUnalignedMove = true;
+        return new(true, "The telescope isn't aligned, so it is turned by its motors and then stays still, without tracking the sky. "
+            + "It doesn't know where the Sun is: never let it near the Sun without a solar filter.");
+    }
+
+    /// <summary>
+    /// The point <paramref name="upDeg"/> above and <paramref name="rightDeg"/> to the right of <paramref name="at"/>,
+    /// as seen in an upright picture (right is towards larger azimuth; a degree across is more azimuth higher up).
+    /// </summary>
+    public static HorizontalCoordinates OffsetBy(HorizontalCoordinates at, double upDeg, double rightDeg)
+    {
+        double cosAlt = Math.Max(Math.Cos(at.AltDeg * Math.PI / 180), 0.05);
+        return new HorizontalCoordinates(Math.Clamp(at.AltDeg + upDeg, -90, 90), AstroMath.Normalize360(at.AzDeg + rightDeg / cosAlt));
     }
 
     // --- the live view -------------------------------------------------------------------------

@@ -23,7 +23,8 @@ public sealed class PointedTarget : IMovingTarget
     private DateTime _utc;
 
     public string Id => TargetId;
-    public string Name => "where the phone points";
+    /// <summary>What was pointed with, as the follow status says it: the phone, or a spot picked in the camera's picture.</summary>
+    public string Name { get; set; } = "where the phone points";
     public bool IsLive => true;
 
     /// <summary>The speed it is moving at (°/s on each axis), as worked out from the updates.</summary>

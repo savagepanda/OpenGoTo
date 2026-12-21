@@ -282,15 +282,10 @@ public class PictureTurnTests
 public class PictureFlipTests
 {
     [Fact]
-    public void A_picture_mirrors_top_to_bottom_before_it_turns()
+    public void Mirror_and_a_half_turn_flip_the_picture_top_to_bottom()
     {
+        // What Help tells someone whose camera hangs upside down in a diagonal.
         var p = new BytePicture([1, 2, 3, 4, 5, 6], 3, 2, 1);
-        Assert.Equal(new byte[] { 4, 5, 6, 1, 2, 3 }, new PictureTurn(0, false, Flip: true).Apply(p).Pixels);
-        // Both mirrors are a half turn.
-        Assert.Equal(new PictureTurn(180, false).Apply(p).Pixels, new PictureTurn(0, true, Flip: true).Apply(p).Pixels);
-        // Flipped, then a quarter turn clockwise.
-        var q = new PictureTurn(90, false, Flip: true).Apply(p);
-        Assert.Equal((2, 3), (q.W, q.H));
-        Assert.Equal(new byte[] { 1, 4, 2, 5, 3, 6 }, q.Pixels);
+        Assert.Equal(new byte[] { 4, 5, 6, 1, 2, 3 }, new PictureTurn(180, true).Apply(p).Pixels);
     }
 }

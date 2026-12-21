@@ -5,6 +5,7 @@ using OpenGoTo.Core.Camera.Video;
 using OpenGoTo.Core.Imaging;
 using OpenGoTo.Core.Mount;
 using OpenGoTo.Core.Optics;
+using OpenGoTo.Core.Phone;
 using OpenGoTo.Core.Session;
 
 namespace OpenGoTo.Server;
@@ -118,7 +119,23 @@ public static class CameraApi
             var png = await Task.Run(rig.Session.PlanetPng);
             return png is null ? Results.NotFound() : Results.File(png, "image/png", name);
         });
+
+        // A drag on the live video: moves the telescope so what was grabbed goes where it was let go (camera pixels).
+        // Answers after a moment if the move waits on a question (near the Sun, behind the skyline).
+        desk.MapPost("/camera/move", async (HttpContext c, MoveRequest req) =>
+        {
+            var rig = DeskApi.Of(c);
+            var task = rig.Context.InvokeAsync(() => rig.Session.MoveByPictureAsync(req.Dx, req.Dy));
+            if (await Task.WhenAny(task, Task.Delay(1500)) != task)
+            {
+                _ = task.ContinueWith(t => _ = t.Exception, TaskScheduler.Default);
+                return new PhoneResult(true, "");
+            }
+            return await task;
+        });
     }
+
+    private sealed record MoveRequest(double Dx, double Dy);
 
     /// <summary>The most frames a second the live view sends.</summary>
     public const int LiveFps = 15;
@@ -155,12 +172,12 @@ public static class CameraApi
             s.VideoModes.Select(m => new DeskVideoMode(m.Key, m.Text)).ToList(), s.VideoExposureMs, s.VideoGain,
             c is { HasExposure: true } ? Math.Round(c.ExposureMinMs, 3) : null, c is { HasExposure: true } ? Math.Round(c.ExposureMaxMs, 1) : null,
             c is { HasGain: true } ? c.GainMin : null, c is { HasGain: true } ? c.GainMax : null, c is { HasGain: true } ? c.GainDefault : null,
-            s.VideoPixelSizeUm, s.VideoRotation, s.VideoMirror, s.VideoFlip,
+            s.VideoPixelSizeUm, s.VideoRotation, s.VideoMirror,
             v.Fps, mode?.Fps, v.Dropped, v.PeakPercent, v.DiscPx, v.ArcsecPerPx, v.ScaleWarning,
             s.IsRecording, Math.Round(rec?.Progress ?? 0, 3), rec?.Graded ?? 0, rec?.Kept ?? 0, rec?.Skipped ?? 0, rec?.CropSize,
             s.PlanetClipSec, s.PlanetKeepPercent, s.PlanetSaveClip, s.PlanetClipBytes, s.CorrectDispersion,
             s.PlanetSeq, s.PlanetJpeg is not null, s.PlanetSummary,
             s.SharpenAmount, s.SharpenFine, s.SharpenMedium, s.SharpenCoarse, s.SelectedPlanet?.ToString(),
-            s.DaytimeExposureMs is { } dms ? Math.Round(dms, 3) : null, s.DaytimeGain, s.FocusScore, s.FocusBest);
+            s.DaytimeExposureMs is { } dms ? Math.Round(dms, 3) : null, s.DaytimeGain, s.FocusScore, s.FocusBest, s.VideoCameraPixelUm);
     }
 }

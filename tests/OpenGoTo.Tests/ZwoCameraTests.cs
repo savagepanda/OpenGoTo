@@ -399,6 +399,7 @@ public class ZwoStreamingTests
         Assert.Equal("ZWO ASI662MC", source.Description);
         Assert.Equal((0.032, 2000.0, true), (source.Controls.ExposureMinMs, source.Controls.ExposureMaxMs, source.Controls.HasExposure));
         Assert.Equal((0, 600, 100), (source.Controls.GainMin, source.Controls.GainMax, source.Controls.GainDefault));
+        Assert.Equal(2.9, source.PixelSizeUm); // the scale for dragging the picture, without typing it in
 
         var mode = source.Modes.Single(m => m.W == 640);
         await source.StartAsync(mode, default);
