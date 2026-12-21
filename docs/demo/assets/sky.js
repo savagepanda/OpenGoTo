@@ -627,11 +627,11 @@ class SkyView {
   /** What the camera sees ({ widthDeg, heightDeg }), drawn around where the telescope points; null for none. */
   /** The eyepiece in use, as { label, fieldDeg, magnification }, or null: its field is drawn round where the telescope points. */
   /**
-   * The telescope's aperture (mm): the view zooms in as far as its highest useful magnification, Celestron's 60×
-   * an inch (2.36× a millimetre: an 8-inch, 480×), or 800× while the aperture isn't known.
+   * The telescope's aperture (mm): the view zooms in to 800×, or further for a big telescope whose highest useful
+   * magnification, Celestron's 60× an inch (2.36× a millimetre: a 14-inch, 840×), is more.
    */
   setApertureMm(mm) {
-    const max = mm > 0 ? mm * 60 / 25.4 : 800;
+    const max = Math.max(800, mm > 0 ? mm * 60 / 25.4 : 0);
     if (max === this.maxMagnification) return;
     this.maxMagnification = max;
     this.fov = Math.max(this.fov, this.minFov());
