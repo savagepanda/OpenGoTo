@@ -271,7 +271,9 @@ public class DarkSkyTests
                 Assert.Equal(SkySource.Manual, session.SiteSky.Source);
 
                 // A star count from the phone replaces it; the atlas can be had back.
-                var counted = session.ApplyStarCount(5.0, new HorizontalCoordinates(70, 180));
+                // Counted at a fixed noon, so tonight's Moon and twilight never change the answer.
+                var noon = new DateTime(2026, 6, 21, 16, 0, 0, DateTimeKind.Utc);
+                var counted = session.ApplyStarCount(5.0, new HorizontalCoordinates(70, 180), noon);
                 Assert.Equal(SkySource.StarCount, counted.Source);
                 Assert.InRange(counted.Sqm, 18.5, 20.5);
                 session.UseAtlasSkyCommand.Execute(null);

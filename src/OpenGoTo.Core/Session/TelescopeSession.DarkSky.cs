@@ -103,11 +103,12 @@ public partial class TelescopeSession
 
     /// <summary>
     /// Records a star count: <paramref name="faintestSeen"/> is the faintest chart that matched the sky,
-    /// for the field at <paramref name="field"/>. Returns the site's sky it gives.
+    /// for the field at <paramref name="field"/>, counted at <paramref name="utc"/> (now if not given), whose Moon
+    /// and twilight are taken out of the count. Returns the site's sky it gives.
     /// </summary>
-    public SiteSky ApplyStarCount(double faintestSeen, HorizontalCoordinates field)
+    public SiteSky ApplyStarCount(double faintestSeen, HorizontalCoordinates field, DateTime? utc = null)
     {
-        double sqm = DarknessTest.SqmFromCount(faintestSeen, field, Site, DateTime.UtcNow);
+        double sqm = DarknessTest.SqmFromCount(faintestSeen, field, Site, utc ?? DateTime.UtcNow);
         SetSkyOverride(sqm, SkySource.StarCount);
         return SiteSky;
     }

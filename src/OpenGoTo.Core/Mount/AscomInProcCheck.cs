@@ -28,8 +28,13 @@ public static class AscomInProcCheck
     }
 
     /// <summary>mscoree.dll is the .NET Framework's loader: a COM DLL registered with it is a .NET Framework one.</summary>
-    public static bool IsFrameworkShim(string inprocServer) =>
-        Path.GetFileName(inprocServer.Trim().Trim('"')).Equals("mscoree.dll", StringComparison.OrdinalIgnoreCase);
+    public static bool IsFrameworkShim(string inprocServer)
+    {
+        // Split on both separators: the path is a Windows one, but the check also runs on Linux.
+        string path = inprocServer.Trim().Trim('"');
+        string name = path[(path.LastIndexOfAny(['\\', '/']) + 1)..];
+        return name.Equals("mscoree.dll", StringComparison.OrdinalIgnoreCase);
+    }
 
     /// <summary>What to tell the user instead of loading such a driver.</summary>
     public static string Message(string what) =>
