@@ -9,7 +9,8 @@
 //                  constellation figures in 3D; frame: equator of date (z north).
 //   Milky Way    - a model of the galaxy (thousand light-years) with the clusters, nebulae and Magellanic
 //                  Clouds at their catalogue distances; frame: galactic, the centre at the origin.
-//   Galaxies     - the galaxies with a known distance round ours (million light-years); frame: supergalactic.
+//   Galaxies     - the galaxies with a known distance round ours (million light-years), and further out the
+//                  observable universe round us, for its scale; frame: supergalactic.
 // In the first two the background is the real sky at infinity, so the beam runs to the star it points at.
 // Equator of date stands in for J2000 here: they differ by 0.4°, too little to see at these scales.
 
@@ -139,7 +140,7 @@ const LEVELS = [
   { id: "system", name: "Solar system", min: .02, max: 90, start: 3.2 },
   { id: "stars", name: "Stars", min: 1, max: 4000, start: 22 },
   { id: "galaxy", name: "Milky Way", min: .3, max: 700, start: 40 },     // thousand light-years
-  { id: "galaxies", name: "Galaxies", min: .15, max: 1200, start: 6 },   // million light-years
+  { id: "galaxies", name: "Galaxies", min: .15, max: 250000, start: 6 }, // million light-years, out past the observable universe
 ];
 /** Each level's frame, from the equator of date (null: the equator itself). */
 const FRAME_M = { earth: null, system: EQ_TO_ECL, stars: null, galaxy: EQ_TO_GAL, galaxies: EQ_TO_SG };
@@ -157,6 +158,13 @@ const KIND_COLORS = {
 const GROUPS = [["Virgo cluster", "M 87"], ["Coma cluster", "C 35"], ["Perseus cluster", "C 24"], ["M81 group", "M 81"],
   ["Sculptor group", "C 65"], ["Leo triplet", "M 66"], ["Local Group", "M 31"]];
 const LY_AU = 63241.08, PC_LY = 3.26156, SUN_ABS_MAG = 4.83;
+// The observable universe round us, in million light-years to where things are now (comoving distance, in a flat
+// ΛCDM universe with Planck 2018's H0 67.7 km/s/Mpc and Ωm 0.31, 13.8 billion years old): its edge, the particle
+// horizon, as far as light has had time to come from; the cosmic microwave background, the glow of the hot young
+// universe, just inside it; and shells whose light left [billion years ago, distance now, note].
+const EDGE_MLY = 46200, CMB_MLY = 45300;
+const LOOKBACK = [["1", 1040, ""], ["4.6", 5480, ", as the Sun and Earth formed"], ["8", 11200, ""], ["12", 22700, ""],
+  ["13.5", 33800, ": the farthest galaxies seen"]];
 
 /** A star's colour from its B−V colour index: blue-white to red. */
 const BV_COLORS = [[-.4, [155, 176, 255]], [0, [202, 215, 255]], [.4, [248, 247, 255]], [.6, [255, 244, 234]],
@@ -172,14 +180,16 @@ function starColor(bv) {
 }
 /** "25 ly", "1,300 ly", or in AU when under a twentieth of a light-year. */
 function lyText(ly) {
-  return ly < .05 ? `${fmt(ly * LY_AU)} AU` : ly < 1e6 ? `${fmt(sig3(ly))} ly` : `${fmt(sig3(ly / 1e6))} million ly`;
+  return ly < .05 ? `${fmt(ly * LY_AU)} AU` : ly < 1e6 ? `${fmt(sig3(ly))} ly` : ly < 1e9 ? `${fmt(sig3(ly / 1e6))} million ly`
+    : `${fmt(sig3(ly / 1e9))} billion ly`;
 }
 /** Three significant figures past a thousand: distances aren't known better ("23,200", not "23,157"). */
 function sig3(x) { if (x < 1000) return x; const k = Math.pow(10, Math.floor(Math.log10(x)) - 2); return Math.round(x / k) * k; }
 /** When the light now arriving left: "in 2001", "1,300 years ago", "2.5 million years ago". */
 function lightLeft(ly) {
   const year = new Date().getFullYear() - Math.round(ly);
-  return ly < 1 ? `${fmt(ly * 365.25)} days ago` : ly < 2000 ? `in ${year}` : ly < 1e6 ? `${fmt(sig3(ly))} years ago` : `${fmt(sig3(ly / 1e6))} million years ago`;
+  return ly < 1 ? `${fmt(ly * 365.25)} days ago` : ly < 2000 ? `in ${year}` : ly < 1e6 ? `${fmt(sig3(ly))} years ago`
+    : ly < 1e9 ? `${fmt(sig3(ly / 1e6))} million years ago` : `${fmt(sig3(ly / 1e9))} billion years ago`;
 }
 /** A small seeded random number generator, so the model galaxy is the same every time. */
 function seeded(seed) {
@@ -854,7 +864,9 @@ class CosmosView {
    */
   deepBeam(id, info, b, t) {
     const f = DEEP[id], none = () => false, cam = this.cam, sky = this.sky, sel = sky.selected;
-    const dirOf = v => f.m ? rows(f.m, v) : v, far = Math.max(len(sub(cam.pos, f.origin)) * 3, LEVELS[this.level].min * 100);
+    // With no distance the beam runs out of the view, but no further than the edge of the observable universe.
+    const dirOf = v => f.m ? rows(f.m, v) : v;
+    const far = Math.min(Math.max(len(sub(cam.pos, f.origin)) * 3, LEVELS[this.level].min * 100), EDGE_MLY * 1e6 / f.unit);
     const selObj = sel && sky.byId && sky.byId.get(sel.id);
     if (sel && sel.ra != null && !(t && t.id === sel.id) && !(b && b.on && b.on.id === sel.id)) {
       const known = selObj && selObj.distLy > 0;
@@ -1070,8 +1082,73 @@ class CosmosView {
     return this.mwSg = { pts, centre: to([0, 0, 0]) };
   }
 
+  /**
+   * A sphere of radius R round the Sun (the origin) as it looks: the outline where the lines of sight graze it, as
+   * screen points; null if the camera is inside it or the outline reaches behind the camera.
+   */
+  shellOutline(R, n = 120) {
+    const cam = this.cam, d = len(cam.pos);
+    if (d <= R * 1.001) return null;
+    const u = mul(cam.pos, 1 / d), k = R / d, c = mul(u, R * k), r = R * Math.sqrt(1 - k * k);
+    const e1 = unit(cross(u, Math.abs(u[2]) < .9 ? [0, 0, 1] : [1, 0, 0])), e2 = cross(u, e1), pts = [];
+    for (let i = 0; i < n; i++) {
+      const a = i / n * Math.PI * 2, q = cam.project(add(c, add(mul(e1, r * Math.cos(a)), mul(e2, r * Math.sin(a)))));
+      if (!q) return null;
+      pts.push(q);
+    }
+    return pts;
+  }
+
+  /**
+   * The observable universe round us, for its scale: the shells whose light left 1 to 13.5 billion years ago, at
+   * the distances where what sent it is now, and the edge, with the cosmic microwave background's glow just inside.
+   * Drawn behind the galaxies, which all crowd into its middle.
+   */
+  drawUniverse(info) {
+    const ctx = this.ctx, cam = this.cam, d = len(cam.pos);
+    if (d < 800) return;
+    const path = pts => { ctx.beginPath(); pts.forEach((q, i) => i ? ctx.lineTo(q[0], q[1]) : ctx.moveTo(q[0], q[1])); ctx.closePath(); };
+    const top = pts => pts.reduce((a, q) => q[1] < a[1] ? q : a);
+    const label = (text, q, color, size, priority, below = false) => {
+      ctx.font = `${size}px ${FONT}`;
+      this.labels.push({ text, x: q[0] - ctx.measureText(text).width / 2, y: q[1] + (below ? size + 4 : -5), offset: 0, color, size, priority });
+    };
+    const o = cam.project([0, 0, 0]);
+    for (const [ago, mly, note] of LOOKBACK) {
+      const pts = this.shellOutline(mly);
+      if (!pts) continue;
+      const rp = o ? pts.reduce((s, q) => s + Math.hypot(q[0] - o[0], q[1] - o[1]), 0) / pts.length : 100;
+      const a = clamp((rp - 30) / 60, 0, 1);
+      if (!a) continue;
+      path(pts); ctx.setLineDash([5, 6]); ctx.strokeStyle = `rgba(150,170,220,${.4 * a})`; ctx.lineWidth = 1; ctx.stroke(); ctx.setLineDash([]);
+      // At the ring's lower right, so the rings' labels fan out away from the read-out and from each other.
+      const at = pts.reduce((m, q) => q[0] + q[1] > m[0] + m[1] ? q : m);
+      if (a > .5) this.labels.push({ text: `Light left ${ago} billion years ago${note} · now ${lyText(mly * 1e6)} away`, x: at[0] + 4, y: at[1] + 4,
+        offset: 0, color: "rgba(170,185,220,.85)", size: 12, priority: 40 });
+    }
+    const edge = this.shellOutline(EDGE_MLY);
+    if (edge) {
+      if (o) {
+        const R = edge.reduce((s, q) => s + Math.hypot(q[0] - o[0], q[1] - o[1]), 0) / edge.length, cmb = CMB_MLY / EDGE_MLY;
+        const g = ctx.createRadialGradient(o[0], o[1], 0, o[0], o[1], R);
+        g.addColorStop(0, "rgba(30,40,80,0)"); g.addColorStop(.6, "rgba(40,50,95,.12)"); g.addColorStop(cmb - .08, "rgba(110,70,70,.2)");
+        g.addColorStop(cmb, "rgba(255,140,80,.55)"); g.addColorStop(1, "rgba(255,120,70,.25)");
+        path(edge); ctx.fillStyle = g; ctx.fill();
+      }
+      path(edge); ctx.strokeStyle = "rgba(255,170,110,.85)"; ctx.lineWidth = 1.2; ctx.stroke();
+      label(`The edge of the observable universe · ${lyText(EDGE_MLY * 1e6)} away`, top(edge), "rgb(255,190,140)", 13, 90);
+      label("The cosmic microwave background: light that left 13.8 billion years ago", edge.reduce((a, q) => q[1] > a[1] ? q : a),
+        "rgb(255,170,120)", 12, 85, true);
+    }
+    if (d > 3000) {
+      info.lines.push(`The observable universe: ${lyText(EDGE_MLY * 1e6)} in every direction, as far as light has had 13.8 billion years to come from`);
+      info.lines.push("Out here distances are to where things are now: space has grown while their light was on its way (the rings say when it left)");
+    }
+  }
+
   drawGalaxiesLevel() {
     const ctx = this.ctx, cam = this.cam, sky = this.sky, info = { title: "Galaxies", lines: [] };
+    this.drawUniverse(info);
     // The Milky Way: its disc, 100,000 light-years across, in its own plane, round its centre 26,700
     // light-years from the Sun. Near, the Milky Way level's model of its arms; far, a plain disc.
     const mw = this.milkyWayInGalaxies(), centre = cam.project([0, 0, 0]);
@@ -1104,7 +1181,7 @@ class CosmosView {
     }
     this.deepBeam("galaxies", info, b, t);
     info.lines.push(`${this.withDistance().filter(o => o.kind === "Galaxy").length} galaxies with a known distance (the Messier and Caldwell ones), at their true size and shape or at least a dot`);
-    info.title = `Galaxies round the Milky Way · seen from ${lyText(len(cam.pos) * 1e6)} away`;
+    info.title = `${len(cam.pos) > 3000 ? "The observable universe" : "Galaxies round the Milky Way"} · seen from ${lyText(len(cam.pos) * 1e6)} away`;
     return info;
   }
 
@@ -1373,7 +1450,8 @@ class CosmosView {
     el.addEventListener("wheel", e => {
       e.preventDefault();
       const L = LEVELS[this.level], out = e.deltaY > 0;
-      const d = this.cam.dist * (out ? 1.15 : 1 / 1.15);
+      const k = L.id === "galaxies" && this.cam.dist > 1000 ? 1.3 : 1.15; // bigger steps out to the edge of the universe
+      const d = this.cam.dist * (out ? k : 1 / k);
       if (out && d > L.max) { if (this.level + 1 < LEVELS.length) this.enter(this.level + 1, true); return; }
       if (out) this.push = 0;
       if (!out && this.pinnedR && d < this.pinnedR * 1.12) { this.cam.dist = this.pinnedR * 1.12; this.dirty = true; return; }
