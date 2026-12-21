@@ -105,7 +105,8 @@ class OrbitCamera {
     this.dir = [cp * cosD(this.yaw), cp * sinD(this.yaw), sinD(this.pitch)];
     this.pos = add(this.target, mul(this.dir, this.dist));
     this.fwd = mul(this.dir, -1);
-    this.right = unit(cross(this.fwd, [0, 0, 1]));
+    // Square to the yaw, not to the level's north, so the view tumbles smoothly over the poles (upside down past them).
+    this.right = [-sinD(this.yaw), cosD(this.yaw), 0];
     this.up = cross(this.right, this.fwd);
     if (this.roll) {
       const c = Math.cos(this.roll), s = Math.sin(this.roll), right = this.right;
@@ -129,7 +130,7 @@ class OrbitCamera {
   lookFrom(from) {
     const u = unit(from);
     this.yaw = Math.atan2(u[1], u[0]) * R2D;
-    this.pitch = clamp(Math.asin(clamp(u[2], -1, 1)) * R2D, -85, 85);
+    this.pitch = Math.asin(clamp(u[2], -1, 1)) * R2D;
   }
 }
 
@@ -1521,7 +1522,9 @@ class CosmosView {
       const p = pos(e), dx = p[0] - drag.at[0], dy = p[1] - drag.at[1];
       if (!drag.moved && Math.hypot(dx, dy) < 3) return;
       drag.moved = true; drag.at = p;
-      this.cam.yaw -= dx * .3; this.cam.pitch = clamp(this.cam.pitch + dy * .3, -85, 85);
+      // Free to tumble over the poles; upside down, turning left and right goes the other way round so it follows the hand.
+      const cam = this.cam, flip = cosD(cam.pitch) < 0 ? -1 : 1;
+      cam.yaw -= dx * .3 * flip; cam.pitch = ((cam.pitch + dy * .3 + 180) % 360 + 360) % 360 - 180;
       this.dirty = true;
     });
     el.addEventListener("pointerup", e => {
