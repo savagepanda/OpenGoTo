@@ -56,7 +56,7 @@ const MOON_KM = 1737.4;
 const COLORS = {
   scope: "rgb(255,159,67)", scopeSlewing: "rgb(255,205,100)", sel: "rgb(80,230,140)", hud: "rgb(200,210,225)", hudBg: "rgba(10,14,22,.75)",
   orbit: "rgba(120,150,200,.45)", satOrbit: "rgba(120,170,230,.16)", sat: "rgb(170,200,255)", grid: "rgba(150,190,230,.16)",
-  horizon: "90,210,150", ground: "60,95,72", groundLine: "120,160,135", north: "210,80,70", ocean: "rgb(38,86,128)", night: "rgba(4,8,18,.82)", label: "rgb(210,215,225)", dim: "rgb(140,150,170)",
+  horizon: "90,210,150", ocean: "rgb(38,86,128)", night: "rgba(4,8,18,.82)", label: "rgb(210,215,225)", dim: "rgb(140,150,170)",
 };
 const FONT = '"Segoe UI", -apple-system, Roboto, sans-serif';
 
@@ -160,6 +160,19 @@ const GROUPS = [["Virgo cluster", "M 87"], ["Coma cluster", "C 35"], ["Perseus c
 const LY_AU = 63241.08, PC_LY = 3.26156, SUN_ABS_MAG = 4.83;
 /** The faintest the eye sees on a dark, moonless night: the horizon dome reaches out to the farthest thing this bright. */
 const EYE_LIMIT_MAG = 6;
+/** Smaller domes nested inside the horizon dome, at landmark distances from you, as a scale: [light-years, label]. */
+const KM_LY = 1 / (LY_AU * AU_KM);
+const DISTANCE_DOMES = [
+  [35786 * KM_LY, "36,000 km: the geostationary satellites"],
+  [384400 * KM_LY, "384,000 km: the Moon, 1.3 light-seconds"],
+  [1 / LY_AU, "1 AU: the Sun, 8.3 light-minutes"],
+  [30 / LY_AU, "30 AU: Neptune, 4 light-hours"],
+  [4.24, "4.2 ly: the nearest star, Proxima Centauri"],
+  [100, "100 ly"],
+  [1000, "1,000 ly: most of the stars you see by eye are nearer"],
+  [26700, "26,700 ly: the centre of the Milky Way"],
+  [100000, "100,000 ly: as far as the Milky Way is wide"],
+];
 // The observable universe round us, in million light-years to where things are now (comoving distance, in a flat
 // ΛCDM universe with Planck 2018's H0 67.7 km/s/Mpc and Ωm 0.31, 13.8 billion years old): its edge, the particle
 // horizon, as far as light has had time to come from; the cosmic microwave background, the glow of the hot young
@@ -483,12 +496,12 @@ class CosmosView {
     this.hzM = this.sky.site ? M.eqToHz(this.sky.site.latitudeDeg, this.sky.site.longitudeDeg, ms) : null;
     const level = LEVELS[this.level].id, frameM = level === "earth" ? null : EQ_TO_ECL;
     // The horizon dome reaches as far as the eye can see: far past the Earth and the planets, round the sky behind
-    // them (so its floor, and from inside the sky, are shaded first, under everything); its edge only comes into view among the galaxies.
+    // them (so the sky that is up is shaded first, under everything); its edge only comes into view among the galaxies.
     const reach = this.eyeReach();
     const dome = level === "earth" ? { m: null, apex: this.sitePos(ms), R: reach.ly * LY_AU * EARTH_RADII_PER_AU, hidden: p => hides(cam, [0, 0, 0], 1, p) }
       : level === "system" && this.system ? { m: EQ_TO_ECL, apex: this.systemAt(ms).earth, R: reach.ly * LY_AU }
       : DEEP[level] ? { m: DEEP[level].m, apex: DEEP[level].origin, R: reach.ly / DEEP[level].unit } : null;
-    if (dome) this.drawDomeBack(dome);
+    if (dome) this.drawDomeSky(dome);
     if (level === "earth" || level === "system") this.drawStars(frameM);
     // The galaxies beyond the level, on the sky behind it (the Galaxies level has them all in place).
     if (level === "galaxy") this.drawSkyGalaxies(EQ_TO_GAL, o => o.distLy >= 1e6);
@@ -1308,52 +1321,25 @@ class CosmosView {
     return (alt, az) => { const e = M.applyT(this.hzM, M.hzVector(alt, az)); return add(apex, mul(frameM ? rows(frameM, e) : e, R)); };
   }
   /**
-   * Under everything else, the parts of the horizon dome that are background: its floor, a disc in the horizon
-   * plane drawn as the Sky view draws the ground (range rings, spokes every 30°, north in red), so the dome reads as
-   * a solid half-ball seen from outside. From inside, where the floor runs out to the horizon all round, the half of
-   * the sky below it is shaded as ground, with the spokes meeting under you, and the half above faintly green.
+   * From inside the horizon dome, the sky it covers, the part that is up, shaded faintly: one path of small
+   * patches (5° by 5°) of the dome in front of the camera, filled at once so they don't show seams.
    */
-  drawDomeBack({ m, apex, R }) {
-    if (!this.hzM || this.opts.horizonDome === false) return;
+  drawDomeSky({ m, apex, R }) {
+    if (!this.hzM || this.opts.horizonDome === false || len(sub(this.cam.pos, apex)) > R) return;
     const ctx = this.ctx, cam = this.cam, at = this.domePoint(m, apex, R), lim = (this.w + this.h) * 4;
-    const ok = q => q && Math.abs(q[0]) < lim && Math.abs(q[1]) < lim, all = () => true;
-    const spoke = az => az === 0 ? `rgba(${COLORS.north},.7)` : `rgba(${COLORS.groundLine},.45)`;
-    ctx.save(); ctx.lineWidth = 1;
-    if (len(sub(cam.pos, apex)) <= R) {
-      this.fillDome(at, az => this.skylineAt(az), () => 90, `rgba(${COLORS.horizon},.07)`);
-      this.fillDome(at, () => -90, az => this.skylineAt(az), `rgba(${COLORS.ground},.3)`);
-      for (let az = 0; az < 360; az += 30) {
-        ctx.strokeStyle = spoke(az);
-        this.polyline(Array.from({ length: 31 }, (_, i) => at(-90 * i / 30, az)), all);
-      }
-    } else {
-      const floor = k => Array.from({ length: 91 }, (_, i) => add(apex, mul(sub(at(0, i * 4), apex), k)));
-      const edge = floor(1).map(p => cam.project(p));
-      if (edge.every(ok)) {
-        ctx.beginPath(); edge.forEach((q, i) => i ? ctx.lineTo(q[0], q[1]) : ctx.moveTo(q[0], q[1])); ctx.closePath();
-        ctx.fillStyle = `rgba(${COLORS.ground},.35)`; ctx.fill();
-      }
-      ctx.strokeStyle = `rgba(${COLORS.groundLine},.45)`;
-      for (const k of [1 / 4, 1 / 2, 3 / 4]) this.polyline(floor(k), all);
-      for (let az = 0; az < 360; az += 30) { ctx.strokeStyle = spoke(az); this.polyline([apex, at(0, az)], all); }
-    }
-    ctx.restore();
-  }
-  /** Fills the dome (from inside) between two altitudes at each azimuth, as one path of 5° patches in front of the camera, so they show no seams. */
-  fillDome(at, lo, hi, color) {
-    const ctx = this.ctx, cam = this.cam, lim = (this.w + this.h) * 4, ok = q => q && Math.abs(q[0]) < lim && Math.abs(q[1]) < lim;
     const grid = [];
     for (let az = 0; az <= 360; az += 5) {
-      const a = lo(az), b = hi(az);
-      grid.push(Array.from({ length: 19 }, (_, i) => cam.project(at(a + (b - a) * i / 18, az))));
+      const lo = this.skylineAt(az);
+      grid.push(Array.from({ length: 19 }, (_, i) => cam.project(at(lo + (90 - lo) * i / 18, az))));
     }
     ctx.beginPath();
+    const ok = q => q && Math.abs(q[0]) < lim && Math.abs(q[1]) < lim;
     for (let j = 0; j + 1 < grid.length; j++) for (let i = 0; i < 18; i++) {
       const quad = [grid[j][i], grid[j + 1][i], grid[j + 1][i + 1], grid[j][i + 1]];
       if (!quad.every(ok)) continue;
       quad.forEach((q, k) => k ? ctx.lineTo(q[0], q[1]) : ctx.moveTo(q[0], q[1])); ctx.closePath();
     }
-    ctx.fillStyle = color; ctx.fill("nonzero");
+    ctx.fillStyle = `rgba(${COLORS.horizon},.07)`; ctx.fill("nonzero");
   }
   /**
    * The sky above the site's horizon at the time shown, as a dome over `apex` (the Earth, or the Sun when
@@ -1365,7 +1351,15 @@ class CosmosView {
   drawHorizon({ m: frameM, apex, R, hidden = () => false }, info, reach) {
     if (!this.hzM || this.opts.horizonDome === false) return;
     const ctx = this.ctx, cam = this.cam, c = COLORS.horizon, shown = p => !hidden(p);
-    const outside = len(sub(cam.pos, apex)) > R, at = this.domePoint(frameM, apex, R);
+    const d = len(sub(cam.pos, apex)), outside = d > R, at = this.domePoint(frameM, apex, R);
+    // Nested inside it, smaller domes at landmark distances from you, each seen once the camera is out past it and
+    // it is big enough on the screen: a scale to read distances by, labelled up the line to the zenith.
+    let nested = 0;
+    for (const [ly, text] of DISTANCE_DOMES) {
+      const r = ly * R / reach.ly, a = clamp((r * cam.f / d - 8) / 25, 0, 1);
+      if (r >= R * .8 || d < r * 1.05 || !a) continue;
+      this.drawShell(frameM, apex, r, hidden, text, a); nested++;
+    }
     const rim = [];
     for (let az = 0; az <= 360; az += 4) rim.push(at(this.skylineAt(az), az));
     ctx.save();
@@ -1396,6 +1390,26 @@ class CosmosView {
     info.lines.push(`Green dome: your sky ${this.sky.horizon && this.opts.skyline !== false ? "above your skyline" : "above the horizon"} at the time shown; what is below it is dimmed`);
     info.lines.push(outside ? `The dome reaches as far as the eye can see on a dark night (${far}); past it, only a telescope shows them`
       : `It reaches as far as the eye can see on a dark night, out to ${far}: zoom out to the galaxies to see its edge`);
+    if (nested) info.lines.push("The smaller domes inside it mark distances from you");
+  }
+  /** One of the nested distance domes: faintly shaded, its rim and a few meridians, and its distance at its zenith. */
+  drawShell(frameM, apex, R, hidden, text, a) {
+    const ctx = this.ctx, cam = this.cam, c = COLORS.horizon, at = this.domePoint(frameM, apex, R), shown = p => !hidden(p);
+    const ring = k => Array.from({ length: 91 }, (_, i) => { const az = i * 4, lo = this.skylineAt(az); return at(lo + (90 - lo) * k, az); });
+    ctx.save();
+    for (const k of [0, 1 / 3, 2 / 3]) {
+      const pts = ring(k), qs = pts.map(p => cam.project(p));
+      if (qs.some(q => !q) || pts.some(hidden)) continue;
+      ctx.fillStyle = `rgba(${c},${.035 * a})`; ctx.beginPath();
+      qs.forEach((q, i) => i ? ctx.lineTo(q[0], q[1]) : ctx.moveTo(q[0], q[1])); ctx.closePath(); ctx.fill();
+    }
+    ctx.lineWidth = 1; ctx.strokeStyle = `rgba(${c},${.16 * a})`;
+    for (let az = 0; az < 360; az += 45) this.polyline(Array.from({ length: 31 }, (_, i) => at(this.skylineAt(az) + (90 - this.skylineAt(az)) * i / 30, az)), shown);
+    ctx.lineWidth = 1.2; ctx.strokeStyle = `rgba(${c},${.5 * a})`;
+    this.polyline(ring(0), shown);
+    ctx.restore();
+    const z = at(90, 0), q = !hidden(z) && cam.project(z);
+    if (q) this.labels.push({ text, x: q[0], y: q[1], offset: 5, color: `rgba(${c},${.95 * a})`, size: 11, priority: 60 });
   }
 
   // --- drawing helpers ----------------------------------------------------------------------------------
