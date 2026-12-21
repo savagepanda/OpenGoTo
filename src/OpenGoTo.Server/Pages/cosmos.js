@@ -1673,7 +1673,7 @@ class CosmosView {
   }
   /** What this level shows, top left, as the Sky view's read-out. */
   drawHud(info) {
-    const ctx = this.ctx, lines = [info.title, ...info.lines, "Drag to turn · Shift-drag to roll · N for north up · wheel to zoom · Esc for the sky"];
+    const ctx = this.ctx, lines = [info.title, ...info.lines, "Drag to turn · Shift- or wheel-drag to roll · N for north up · wheel to zoom · Esc for the sky"];
     ctx.font = `12px ${FONT}`;
     const w = Math.max(...lines.map(l => ctx.measureText(l).width)) + 16, h = lines.length * 16 + 8;
     ctx.fillStyle = COLORS.hudBg; ctx.fillRect(8, 8, w, h);
@@ -1689,14 +1689,22 @@ class CosmosView {
   wire() {
     const el = this.canvas, pos = e => { const r = el.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
     let drag = null;
-    el.addEventListener("pointerdown", e => { if (e.button === 0) { drag = { at: pos(e), moved: false }; el.setPointerCapture(e.pointerId); this.northTurn = null; } });
+    // The left button turns the view; the middle one (the wheel pressed), like Shift with the left, rolls it.
+    el.addEventListener("pointerdown", e => {
+      if (e.button !== 0 && e.button !== 1) return;
+      if (e.button === 1) e.preventDefault(); // not the browser's own scrolling with the wheel held down
+      drag = { at: pos(e), moved: false, roll: e.button === 1 }; el.setPointerCapture(e.pointerId); this.northTurn = null;
+    });
+    el.addEventListener("mousedown", e => { if (e.button === 1) e.preventDefault(); });
+    el.addEventListener("auxclick", e => { if (e.button === 1) e.preventDefault(); });
     el.addEventListener("pointermove", e => {
       if (!drag) return;
       const p = pos(e), dx = p[0] - drag.at[0], dy = p[1] - drag.at[1];
       if (!drag.moved && Math.hypot(dx, dy) < 3) return;
       drag.moved = true; drag.at = p;
-      // With Shift, the drag rolls the view round its middle instead: the angle the pointer sweeps round the centre.
-      if (e.shiftKey) {
+      // With Shift or the middle button, the drag rolls the view round its middle instead: the angle the pointer
+      // sweeps round the centre.
+      if (e.shiftKey || drag.roll) {
         const c = [this.w / 2, this.h / 2], a0 = Math.atan2(p[1] - dy - c[1], p[0] - dx - c[0]), a1 = Math.atan2(p[1] - c[1], p[0] - c[0]);
         let da = (a1 - a0) * R2D;
         da = ((da + 540) % 360) - 180;
@@ -1705,7 +1713,7 @@ class CosmosView {
       this.dirty = true;
     });
     el.addEventListener("pointerup", e => {
-      if (drag && !drag.moved) {
+      if (drag && !drag.moved && !drag.roll) {
         const hit = this.nearest(pos(e));
         if (hit && this.onSelect) this.onSelect(hit.id);
       }
