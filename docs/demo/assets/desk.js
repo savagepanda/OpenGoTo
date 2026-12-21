@@ -409,6 +409,7 @@ const opts = Object.assign({}, defaults, JSON.parse(localStorage.getItem("cmSkyO
 function applyOptions() {
   localStorage.setItem("cmSkyOptions", JSON.stringify(opts));
   document.querySelectorAll("#viewFly [data-opt]").forEach(cb => cb.checked = !!opts[cb.dataset.opt]);
+  $("wxRender").checked = !!opts.weather;
   $("optEase").value = opts.ease;
   $("optEase").disabled = !opts.deepSky;
   $("optEaseText").textContent = EASE_TEXT[opts.ease] ?? EASE_TEXT[0];
@@ -420,6 +421,7 @@ function applyOptions() {
   if (S) { lastMoverOptions = null; renderMovers(); }
 }
 document.querySelectorAll("#viewFly [data-opt]").forEach(cb => cb.onchange = () => { opts[cb.dataset.opt] = cb.checked; applyOptions(); });
+$("wxRender").onchange = e => { opts.weather = e.target.checked; applyOptions(); }; // (the Weather panel's shortcut to View ▸ Weather)
 $("optEase").oninput = () => { opts.ease = +$("optEase").value; applyOptions(); };
 $("horizonBtn").onclick = () => { opts.horizonDome = opts.horizonDome === false; applyOptions(); };
 $("resetZoom").onclick = () => cosmos.active ? cosmos.reset() : sky.resetCamera();

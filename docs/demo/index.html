@@ -367,8 +367,9 @@
       <div class="page" data-page="weather">
         <p id="wxOutlook"></p>
         <p id="wxStatus" class="muted small"></p>
-        <div class="row"><button id="wxRefresh">Refresh</button></div>
-        <p class="muted small">Cloud layers are low / mid / high in percent; poor visibility is noted under Conditions. Observing rates clouds (high cloud counts less), rain, wind, haze and dew risk. Dark = astronomical darkness. The Sky view draws these clouds for the time on its slider.</p>
+        <div class="row"><button id="wxRefresh">Refresh</button>
+          <label class="check" title="Draw the weather in the Sky view (clouds, rain, snow and fog for the time shown) and the forecast clouds on the Earth from space: the same as View ▸ Weather"><input id="wxRender" type="checkbox"> Render weather</label></div>
+        <p class="muted small">Cloud layers are low / mid / high in percent; poor visibility is noted under Conditions. Observing rates clouds (high cloud counts less), rain, wind, haze and dew risk. Dark = astronomical darkness. With Render weather on, the Sky view draws these clouds for the time on its slider, and the Earth from space the world's forecast clouds.</p>
         <table class="grid" id="wxTable"><thead><tr><th>Time</th><th></th><th>Conditions</th><th>Observing</th><th>Cloud</th><th>Low/mid/high</th><th>Precip.</th><th>Temp / dew</th><th>Humidity</th><th>Wind</th></tr></thead><tbody></tbody></table>
       </div>
 

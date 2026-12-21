@@ -71,7 +71,7 @@ uniform float uAmbient;    // how much of the night side shows
 uniform bool uDusty;       // airless and dusty (the Moon, Mercury): as bright at the limb as in the middle at full
 uniform sampler2D uMap;
 uniform bool uHasNight;
-uniform bool uDetail;      // the Earth: sharpen its map and add made-up terrain once its pixels show
+uniform int uDetail;       // once the map's pixels show: 1 the Earth (sharpened, made-up terrain), 2 the Moon (sharpened, made-up craters)
 uniform sampler2D uNight;  // the Earth's lights at night
 uniform bool uHasRing;
 uniform sampler2D uRing;
@@ -117,18 +117,25 @@ float terrain(vec3 b, float pix) {
   return v;
 }
 
-// The Earth's day map: once a pixel of it covers a few of the screen's, sharpened (the map less a blur of it) and
-// given made-up terrain on land (not the sea, nor ice much), fixed to the ground. Far out it is the map as it is.
-vec3 dayMap(vec2 uv, vec3 b) {
+// How far the map is drawn larger than it is: 0 while a pixel of it covers a screen pixel or so, 1 once it covers 4.
+// pix: a screen pixel's width, in radians on the body (b: the point in the body's own frame).
+float magnified(vec3 b, out float pix) {
+  pix = max(length(fwidth(b)), 1e-7);
+  return smoothstep(1.5, 4., 6.2831853 / float(textureSize(uMap, 0).x) / pix);
+}
+
+// The map sharpened by k (the map less a blur of it), so that, drawn large, its edges stay crisp.
+vec3 sharpMap(vec2 uv, float k) {
   vec3 c = texture(uMap, uv).rgb;
-  vec2 size = vec2(textureSize(uMap, 0));
-  float pix = max(length(fwidth(b)), 1e-7);                 // a screen pixel, in radians
-  float k = smoothstep(1.5, 4., 6.2831853 / size.x / pix);   // how many screen pixels a map pixel covers
   if (k <= 0.) return c;
-  vec2 d = 1. / size;
+  vec2 d = 1. / vec2(textureSize(uMap, 0));
   vec3 blur = (texture(uMap, uv + vec2(d.x, 0.)).rgb + texture(uMap, uv - vec2(d.x, 0.)).rgb
              + texture(uMap, uv + vec2(0., d.y)).rgb + texture(uMap, uv - vec2(0., d.y)).rgb) * .25;
-  c = max(c + 1.5 * k * (c - blur), 0.);
+  return max(c + 1.5 * k * (c - blur), 0.);
+}
+
+// The Earth's land, given made-up terrain (not the sea, nor ice), fixed to the ground.
+vec3 earthTerrain(vec3 c, vec3 b, float pix, float k) {
   // Land: greener or redder than blue (the sea is blue); not ice, which is whitish with as much blue as red.
   float land = smoothstep(-.01, .05, (c.r + c.g) * .5 - c.b) * (1. - smoothstep(.55, .8, c.b) * smoothstep(-.06, 0., c.b - c.r));
   return c * (1. + k * land * 2.2 * terrain(b, pix));
@@ -172,6 +179,45 @@ vec3 nightLights(vec2 uv, vec3 b) {
   return mix(lights, vec3(l * l * 1.8 * t), k1);   // (the towns take the map's brightness, not its tint)
 }
 
+// Craters: a lattice of cells, a share p of them with a crater at a random spot, of random size (mostly small); each a
+// bowl as deep as a fifth of its width, with a raised rim. Returns the slope of the ground there (the gradient of its
+// height, in the cells' units), to tilt the surface's normal so the Sun lights the craters: shadowed on its side, lit
+// on the far wall.
+vec3 craterSlope(vec3 x, float p) {
+  vec3 i = floor(x), f = fract(x), g = vec3(0.);
+  for (int dz = -1; dz <= 1; dz++) for (int dy = -1; dy <= 1; dy++) for (int dx = -1; dx <= 1; dx++) {
+    vec3 c = vec3(dx, dy, dz);
+    if (hash(i + c + 2.93) > p) continue;
+    vec3 h = hash3(i + c + 5.31), dd = f - (c + h);
+    float R = mix(.07, .45, h.x * h.x * h.x), L = length(dd), r = L / R;
+    if (r >= 1.6 || L < 1e-5) continue;
+    // Height R·P(r): the bowl .4(r² - 1) inside, a rim .12·exp(-(r - 1)²/.06) round it. Its slope is P'(r).
+    float e = exp(-(r - 1.) * (r - 1.) / .06);
+    float slope = (r < 1. ? .8 * r : 0.) - 4. * (r - 1.) * e;
+    g += .7 * slope * dd / L;
+  }
+  return g;
+}
+
+// The Moon's surface normal n (view frame) tilted by made-up craters in cells of 13 km, 4 km, 1.4 km and 450 m, each
+// size only once its cells are a good few pixels across, so they never shimmer, and all only as the map is drawn
+// larger than it is (k). Many more on the bright highlands than on the dark, younger maria (l: the map's brightness).
+// b: the point in the body's own frame.
+vec3 craterNormal(vec3 n, vec3 b, float pix, float k, float l) {
+  if (k <= 0.) return n;
+  vec3 g = vec3(0.);
+  float f = 130., p = mix(.07, .32, smoothstep(.28, .5, l));
+  for (int o = 0; o < 4; o++) {
+    float w = 1. - smoothstep(.12, .25, f * pix);
+    if (w <= 0.) break;
+    g += w * craterSlope(b * f + float(o) * 11.7, p);
+    f *= 3.1;
+  }
+  vec3 gv = transpose(uBody) * (g * k);                  // to the view frame
+  gv -= n * dot(gv, n);                                  // along the ground
+  return normalize(n - gv);
+}
+
 // How much of the pixel the clouds cover: the model's cover where uv is (mapAt), broken up by noise so a part cover
 // shows as patches, as cloud does, rather than as a haze. b: the point in the body's own frame.
 float cloudAt(vec2 uv, vec3 b) {
@@ -208,8 +254,11 @@ void main() {
   if (h2 < 1. && dot(p, d) > uL * d.z) {                // (and in front of the camera)
     globeDepth = dot(p, d);
     vec2 uv = mapAt(pS);
-    vec3 n = normalize(S(pS));
-    vec3 col = uDetail ? dayMap(uv, uBody * pS) : texture(uMap, uv).rgb;
+    vec3 n = normalize(S(pS)), n0 = n, bp = uBody * pS;
+    float pix, k = magnified(bp, pix);
+    vec3 col = uDetail > 0 ? sharpMap(uv, k) : texture(uMap, uv).rgb;
+    if (uDetail == 1 && k > 0.) col = earthTerrain(col, bp, pix, k);
+    if (uDetail == 2) n = craterNormal(n, bp, pix, k, dot(col, vec3(.3, .59, .11)));
     float mu = max(dot(n, -d), 0.);
     if (uMode == 1) {
       // A warm white with a little of the map's granulation, darker towards the limb as it looks.
@@ -218,7 +267,8 @@ void main() {
     } else if (uMode == 0) {
       float mu0 = dot(n, uSun);
       float light = uDusty ? 2. * max(mu0, 0.) / (max(mu0, 0.) + mu + 1e-4) : max(mu0, 0.) * 1.1 + .05 * smoothstep(-.1, .1, mu0);
-      light *= smoothstep(-.06, .08, mu0);
+      // Night falls with the body's own surface, not a crater wall's: past the terminator the rest of the globe shades it.
+      light *= smoothstep(-.06, .08, mu0) * smoothstep(-.04, .03, dot(n0, uSun));
       light *= 1. - .85 * ringShadow(p);
       col = max(col * light, col * uAmbient + .14 * pow(1. - mu, 4.));   // (a faint rim, so a night side still shows)
       if (uHasNight) {
@@ -414,7 +464,7 @@ class GlobeRenderer {
     gl.uniform1i(u.uDusty, b.dusty ? 1 : 0);
     gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, map); gl.uniform1i(u.uMap, 0);
     gl.uniform1i(u.uHasNight, night && opts.lights !== false ? 1 : 0);
-    gl.uniform1i(u.uDetail, name === "Earth" ? 1 : 0);
+    gl.uniform1i(u.uDetail, name === "Earth" ? 1 : name === "Moon" ? 2 : 0);
     gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, night || map); gl.uniform1i(u.uNight, 1);
     gl.uniform1i(u.uHasRing, ring ? 1 : 0);
     gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D, ring || map); gl.uniform1i(u.uRing, 2);

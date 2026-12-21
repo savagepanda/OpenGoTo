@@ -533,17 +533,40 @@ class SkyView {
     requestAnimationFrame(t => this.frame(t));
   }
 
+  /**
+   * The Sun, Moon and planets at the time shown, from the server, with how fast each moves (from the fetch before,
+   * or one 10 minutes on), so that between fetches they glide (advanceBodies) rather than jump at each.
+   */
   async fetchBodies() {
     if (this.bodiesPending) return;
     this.bodiesPending = true;
     const ms = this.chartMs;
+    const get = async t => (await this.api("desk/sky/bodies?utc=" + encodeURIComponent(new Date(t).toISOString()))).bodies;
     try {
-      const r = await this.api("desk/sky/bodies?utc=" + encodeURIComponent(new Date(ms).toISOString()));
-      this.bodies = r.bodies.map(b => ({ ...b, v: eqVector(b.ra, b.dec) }));
+      const list = await get(ms);
+      const prev = this.bodies && this.bodiesMs !== ms && Math.abs(ms - this.bodiesMs) < 2 * 3.6e6 ? { list: this.bodies, ms: this.bodiesMs } : null;
+      const other = prev || { list: await get(ms + 600000), ms: ms + 600000 };
+      this.bodies = list.map(b => {
+        const o = other.list.find(x => x.id === b.id), dt = other.ms - ms;
+        const rates = o && dt ? { raRate: norm180((o.ra0 ?? o.ra) * 15 - b.ra * 15) / 15 / dt, decRate: ((o.dec0 ?? o.dec) - b.dec) / dt } : {};
+        return { ...b, ra0: b.ra, dec0: b.dec, ...rates, v: eqVector(b.ra, b.dec) };
+      });
       this.bodiesMs = ms;
       this.invalidate();
     } catch (e) { /* try again on the next frame that needs it */ }
     finally { this.bodiesPending = false; }
+  }
+
+  /** Moves the Sun, Moon and planets on from their last fetch to the time shown, at the rates fetchBodies found. */
+  advanceBodies() {
+    const dt = this.chartMs - this.bodiesMs;
+    if (!this.bodies || Math.abs(dt) > 2 * 3.6e6) return;
+    for (const b of this.bodies) {
+      if (b.raRate == null) continue;
+      b.ra = (((b.ra0 + b.raRate * dt) % 24) + 24) % 24;
+      b.dec = b.dec0 + b.decRate * dt;
+      b.v = eqVector(b.ra, b.dec);
+    }
   }
 
   /** How well each deep-sky object up at the time shown will show under the sky there: id -> 0 Easy, 1 Good, 2 Challenging. */
@@ -743,6 +766,7 @@ class SkyView {
       if (Math.abs(dz) > 1e-6 || Math.abs(da) > 1e-6) { o.shownAz = norm360(o.shownAz + dz * k); o.shownAlt += da * k; }
     }
     if (this.opts.follow && this.telescope) { this.viewAz = this.shownAz; this.viewAlt = this.followAltitude(this.shownAlt); }
+    this.advanceBodies();
     if (!this.dirty && this.movedSinceDrawn()) this.invalidate();
     if (Math.abs(this.chartMs - this.bodiesMs) > 60000) this.fetchBodies();
     // The ratings change with the Moon, twilight and how high each object is: again every 5 minutes of the time shown.
@@ -760,7 +784,7 @@ class SkyView {
       if (this.scene) this.scene.render(this.cam, this.w, this.h, this.dpr, this.shownAz, this.shownAlt,
         this.telescope ? (this.telescope.slewing ? [255, 205, 100] : [255, 150, 50]) : null,
         this.otherPlaces().map(({ o, pos }) => ({ pos, alt: o.shownAlt, az: o.shownAz, color: o.color, beam: true })));
-      this.drawn = { az: this.shownAz, alt: this.shownAlt, viewAz: this.viewAz, viewAlt: this.viewAlt };
+      this.drawn = { az: this.shownAz, alt: this.shownAlt, viewAz: this.viewAz, viewAlt: this.viewAlt, ms: this.chartMs };
       for (const o of this.others) { o.drawnAz = o.shownAz; o.drawnAlt = o.shownAlt; }
     }
     if (this.frontDirty || animated) { this.frontDirty = false; this.renderFront(wx, t / 1000); }
@@ -768,13 +792,15 @@ class SkyView {
 
   /**
    * Whether the telescope, the view or another telescope has eased half a pixel or more on the sky since the
-   * last drawing. Azimuth is taken as it is (not shrunk towards the zenith), as the 3D mount turns by all of it.
+   * last drawing, or the sky itself has turned that far (it turns 15″ a second: at a narrow field, a pixel in a
+   * fraction of a second). Azimuth is taken as it is (not shrunk towards the zenith), as the 3D mount turns by all of it.
    */
   movedSinceDrawn() {
     const d = this.drawn, pxPerDeg = this.cam.focal * D2R;
     if (!d || !(pxPerDeg > 0)) return true;
     const eps = .5 / pxPerDeg, far = (a, b) => Math.abs(norm180(a - b)) > eps;
-    return far(this.shownAz, d.az) || far(this.shownAlt, d.alt) || far(this.viewAz, d.viewAz) || far(this.viewAlt, d.viewAlt)
+    return Math.abs(this.chartMs - d.ms) * 360.9856 / 86400000 > eps
+      || far(this.shownAz, d.az) || far(this.shownAlt, d.alt) || far(this.viewAz, d.viewAz) || far(this.viewAlt, d.viewAlt)
       || this.others.some(o => o.shownAlt != null && (o.drawnAlt == null || far(o.shownAz, o.drawnAz) || far(o.shownAlt, o.drawnAlt)));
   }
 
