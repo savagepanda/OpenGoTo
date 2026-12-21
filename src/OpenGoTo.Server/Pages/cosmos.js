@@ -178,9 +178,47 @@ const KIND_COLORS = {
   GlobularCluster: [255, 214, 140], OpenCluster: [150, 200, 255], ClusterNebula: [255, 150, 190], Nebula: [255, 140, 180],
   PlanetaryNebula: [120, 230, 210], SupernovaRemnant: [255, 170, 120], DarkNebula: [150, 150, 160], Galaxy: [230, 220, 255],
 };
-// Named groups and clusters of galaxies, labelled at one of their members.
-const GROUPS = [["Virgo cluster", "M 87"], ["Coma cluster", "C 35"], ["Perseus cluster", "C 24"], ["M81 group", "M 81"],
-  ["Sculptor group", "C 65"], ["Leo triplet", "M 66"], ["Local Group", "M 31"]];
+// Named groups of galaxies, labelled at one of their members.
+const GROUPS = [["M81 group", "M 81"], ["Sculptor group", "C 65"], ["Leo triplet", "M 66"], ["Local Group", "M 31"]];
+/**
+ * The large-scale structure round us, for the Galaxies level: [kind, name, RA (hours), Dec (°), distance (million ly),
+ * size (million ly: across, or a wall's length), a wall's width]. Rounded from the literature: the clusters' centres
+ * from the Abell catalogue and the brightest galaxies, the near ones' distances measured and the far ones' from their
+ * redshifts (as the universe's rings: where they are now); Laniakea as Tully et al. (2014) drew it, round the Great
+ * Attractor. Superclusters and voids are drawn as balls and walls as flat sheets: their real shapes are ragged.
+ */
+const STRUCTURES = [
+  ["supercluster", "Laniakea Supercluster, our home", 13.39, -53.3, 250, 520],
+  ["supercluster", "Virgo Supercluster", 12.51, 12.4, 54, 110],
+  ["supercluster", "Perseus–Pisces Supercluster", 2, 35, 250, 300],
+  ["supercluster", "Coma Supercluster", 12.3, 24, 320, 300],
+  ["supercluster", "Hercules Supercluster", 16.1, 18, 520, 330],
+  ["supercluster", "Shapley Supercluster", 13.42, -31.5, 685, 400],
+  ["supercluster", "Horologium–Reticulum Supercluster", 3.32, -50, 900, 550],
+  ["void", "Local Void", 18.63, 18, 75, 150],
+  ["void", "Boötes Void", 14.83, 46, 740, 330],
+  ["wall", "CfA2 Great Wall", 12.5, 29, 330, 500, 300],
+  ["wall", "Sloan Great Wall", 12.5, 3, 1040, 1370, 300],
+  ["wall", "Huge-LQG, 73 quasars in a clump", 10.8, 14, 13100, 4000, 2000],
+  ["wall", "Hercules–Corona Borealis Great Wall", 16, 30, 16300, 10000, 7000],
+  ["cluster", "Virgo cluster", 12.51, 12.39, 54, 15],
+  ["cluster", "Fornax cluster", 3.64, -35.45, 62, 5],
+  ["cluster", "Centaurus cluster", 12.81, -41.3, 164, 10],
+  ["cluster", "Hydra cluster", 10.61, -27.52, 181, 10],
+  ["cluster", "Norma cluster", 16.25, -60.9, 235, 10],
+  ["cluster", "Perseus cluster", 3.33, 41.5, 257, 15],
+  ["cluster", "Leo cluster", 11.73, 19.83, 316, 10],
+  ["cluster", "Coma cluster", 13, 27.98, 332, 20],
+  ["cluster", "Hercules cluster", 16.09, 17.73, 524, 10],
+  ["cluster", "Abell 3558, the Shapley Supercluster's core", 13.47, -31.5, 685, 15],
+  ["cluster", "Bullet Cluster, two clusters colliding", 6.98, -55.95, 3970, 10],
+  ["cluster", "El Gordo, the biggest cluster seen far off", 1.05, -49.25, 9980, 15],
+  ["far", "Great Attractor", 13.39, -53.3, 250],
+  ["far", "3C 273, the brightest quasar (magnitude 12.9)", 12.485, 2.05, 2200],
+  ["far", "GN-z11", 12.607, 62.24, 31860],
+  ["far", "JADES-GS-z14-0, one of the farthest galaxies known", 3.539, -27.86, 33830],
+];
+const STRUCTURE_COLORS = { supercluster: "140,160,255", void: "150,160,180", wall: "190,160,255", cluster: "235,215,255", far: "255,200,140" };
 const LY_AU = 63241.08, PC_LY = 3.26156, SUN_ABS_MAG = 4.83;
 /** The faintest the eye sees on a dark, moonless night: the horizon dome reaches out to the farthest thing this bright. */
 const EYE_LIMIT_MAG = 6;
@@ -1182,9 +1220,65 @@ class CosmosView {
     }
   }
 
+  /**
+   * The clusters, superclusters, walls and voids round us (STRUCTURES) at their places, behind the galaxies: each
+   * at its true size, faded in as it grows big enough on the screen and out once the camera is inside it.
+   */
+  drawStructures(info) {
+    const ctx = this.ctx, cam = this.cam, short = Math.min(this.w, this.h);
+    let shown = 0;
+    for (const [kind, name, ra, dec, dist, size = 0, width = 0] of STRUCTURES) {
+      const v = M.eqVector(ra, dec), p = mul(rows(EQ_TO_SG, v), dist), q = cam.project(p);
+      if (!q || q[0] < -short || q[1] < -short || q[0] > this.w + short || q[1] > this.h + short) continue;
+      const c = STRUCTURE_COLORS[kind], rpx = size / 2 * cam.f / q[2], inside = len(sub(cam.pos, p)) < size / 2;
+      if (kind === "far") {
+        ctx.fillStyle = `rgb(${c})`; ctx.beginPath(); ctx.arc(q[0], q[1], 2.2, 0, Math.PI * 2); ctx.fill();
+        this.labels.push({ text: `${name} · ${lyText(dist * 1e6)}`, x: q[0], y: q[1], offset: 5, color: `rgba(${c},.9)`, size: 11, priority: 52 });
+        shown++; continue;
+      }
+      if (kind === "cluster") {
+        const r = Math.max(rpx, 3), g = ctx.createRadialGradient(q[0], q[1], 0, q[0], q[1], r);
+        g.addColorStop(0, `rgba(${c},.55)`); g.addColorStop(.35, `rgba(${c},.2)`); g.addColorStop(1, `rgba(${c},0)`);
+        ctx.fillStyle = g; ctx.beginPath(); ctx.arc(q[0], q[1], r, 0, Math.PI * 2); ctx.fill();
+        this.labels.push({ text: `${name} · ${lyText(dist * 1e6)}`, x: q[0], y: q[1], offset: Math.min(r * .5, 12) + 3, color: `rgba(${c},.9)`, size: 11, priority: 55 });
+        shown++; continue;
+      }
+      // Superclusters, voids and walls: big, so faded in from a dozen pixels and out once they fill the screen.
+      const a = inside ? 0 : clamp((rpx - 12) / 30, 0, 1) * clamp((3 * short - rpx) / short, 0, 1);
+      if (!a) continue;
+      let outline;
+      if (kind === "wall") { // a sheet across the sky, long east-west
+        const east = rows(EQ_TO_SG, unit(cross([0, 0, 1], v))), north = rows(EQ_TO_SG, cross(v, unit(cross([0, 0, 1], v))));
+        outline = Array.from({ length: 48 }, (_, i) => { const t = i / 48 * Math.PI * 2; return cam.project(add(p, add(mul(east, size / 2 * Math.cos(t)), mul(north, width / 2 * Math.sin(t))))); });
+        if (outline.some(x => !x)) continue;
+      }
+      ctx.save();
+      ctx.beginPath();
+      if (outline) outline.forEach((x, i) => i ? ctx.lineTo(x[0], x[1]) : ctx.moveTo(x[0], x[1]));
+      else ctx.arc(q[0], q[1], rpx, 0, Math.PI * 2);
+      ctx.closePath();
+      if (kind === "void") { ctx.fillStyle = `rgba(0,0,0,${.35 * a})`; ctx.fill(); ctx.setLineDash([5, 5]); }
+      else {
+        const g = ctx.createRadialGradient(q[0], q[1], 0, q[0], q[1], rpx);
+        g.addColorStop(0, `rgba(${c},${.14 * a})`); g.addColorStop(1, `rgba(${c},${.03 * a})`);
+        ctx.fillStyle = g; ctx.fill();
+      }
+      ctx.strokeStyle = `rgba(${c},${.45 * a})`; ctx.lineWidth = 1; ctx.stroke();
+      ctx.restore();
+      const top = outline ? outline.reduce((m, x) => x[1] < m[1] ? x : m) : [q[0], q[1] - rpx];
+      const text = kind === "void" ? `${name} · ${lyText(size * 1e6)} across, nearly empty` : kind === "wall" ? `${name} · ${lyText(size * 1e6)} long`
+        : `${name} · ${lyText(size * 1e6)} across`;
+      ctx.font = `12px ${FONT}`;
+      this.labels.push({ text, x: top[0] - ctx.measureText(text).width / 2, y: top[1] - 4, offset: 0, color: `rgba(${c},${.95 * a})`, size: 12, priority: 48 });
+      shown++;
+    }
+    if (shown) info.lines.push("Clusters, superclusters, great walls and voids at their places, rounded from the literature (drawn as balls and sheets)");
+  }
+
   drawGalaxiesLevel() {
     const ctx = this.ctx, cam = this.cam, sky = this.sky, info = { title: "Galaxies", lines: [] };
     this.drawUniverse(info);
+    this.drawStructures(info);
     // The Milky Way: its disc, 100,000 light-years across, in its own plane, round its centre 26,700
     // light-years from the Sun. Near, the Milky Way level's model of its arms; far, a plain disc.
     const mw = this.milkyWayInGalaxies(), centre = cam.project([0, 0, 0]);

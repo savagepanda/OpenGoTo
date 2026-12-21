@@ -22,6 +22,10 @@ The stars' distances are worked out from their parallaxes in the Hipparcos new r
 
 Hand-compiled and rounded from the literature (facts, not a copied work): the globular clusters' from Harris (1996), *A Catalog of Parameters for Globular Clusters in the Milky Way* (AJ 112, 1487), 2010 edition; the Large Magellanic Cloud's from Pietrzyński et al. (2019, Nature 567, 200) and the Small's from Graczyk et al. (2020, ApJ 904, 13); the rest as commonly cited, from Cepheid, tip-of-the-red-giant-branch and redshift distances for galaxies and Gaia parallaxes for the nearer clusters and nebulae.
 
+### Large-scale structure: `STRUCTURES` in `cosmos.js`
+
+Hand-compiled and rounded from the literature (facts, not a copied work): the galaxy clusters' centres from the Abell catalogue (Abell, Corwin & Olowin 1989, ApJS 70, 1) and their brightest galaxies, the superclusters, great walls and voids as commonly cited, Laniakea and the Great Attractor after Tully et al. (2014, Nature 513, 71), and the far ones' distances from their redshifts in a flat ΛCDM universe with Planck 2018's parameters (Planck Collaboration 2020, A&A 641, A6).
+
 ### Natural Earth: `src/OpenGoTo.Core/Data/coastlines.txt`
 
 The coastlines of the globe are made with [Natural Earth](https://www.naturalearthdata.com) (1:110m coastlines), free vector and raster map data in the public domain, simplified to 0.1° by `tools/build_coastlines.py`.
