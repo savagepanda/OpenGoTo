@@ -626,6 +626,27 @@ class SkyView {
   }
   /** What the camera sees ({ widthDeg, heightDeg }), drawn around where the telescope points; null for none. */
   /** The eyepiece in use, as { label, fieldDeg, magnification }, or null: its field is drawn round where the telescope points. */
+  /**
+   * The telescope's aperture (mm): the view zooms in as far as its highest useful magnification, Celestron's 60×
+   * an inch (2.36× a millimetre: an 8-inch, 480×), or 800× while the aperture isn't known.
+   */
+  setApertureMm(mm) {
+    const max = mm > 0 ? mm * 60 / 25.4 : 800;
+    if (max === this.maxMagnification) return;
+    this.maxMagnification = max;
+    this.fov = Math.max(this.fov, this.minFov());
+    this.invalidate();
+  }
+  /** The eyepiece's apparent field (degrees): the one in use's (its field times its magnification), or a usual 50°. */
+  get apparentField() {
+    const e = this.eyepiece;
+    return e && e.fieldDeg > 0 && e.magnification > 0 ? e.fieldDeg * e.magnification : 50;
+  }
+  /** The narrowest field (across the view, as fov) the view zooms in to: the highest magnification (see magnificationText). */
+  minFov() {
+    const side = Math.min(this.w, this.h) || 1, shortField = this.apparentField / (this.maxMagnification || 800);
+    return 2 * Math.atan((this.w || side) / side * tanD(shortField / 2)) * R2D;
+  }
   setEyepiece(e) {
     const same = e && this.eyepiece && e.label === this.eyepiece.label && e.fieldDeg === this.eyepiece.fieldDeg;
     if (same || (!e && !this.eyepiece)) return;
@@ -767,6 +788,7 @@ class SkyView {
     }
     if (this.opts.follow && this.telescope) { this.viewAz = this.shownAz; this.viewAlt = this.followAltitude(this.shownAlt); }
     this.advanceBodies();
+    this.trackSky();
     if (!this.dirty && this.movedSinceDrawn()) this.invalidate();
     if (Math.abs(this.chartMs - this.bodiesMs) > 60000) this.fetchBodies();
     // The ratings change with the Moon, twilight and how high each object is: again every 5 minutes of the time shown.
@@ -788,6 +810,26 @@ class SkyView {
       for (const o of this.others) { o.drawnAz = o.shownAz; o.drawnAlt = o.shownAlt; }
     }
     if (this.frontDirty || animated) { this.frontDirty = false; this.renderFront(wx, t / 1000); }
+  }
+
+  /**
+   * Zoomed in under 2° (and not following the telescope), the view turns with the sky, as a tracking mount does, so
+   * what is in it stays there as the time passes or the slider moves, rather than drifting out in seconds. It keeps
+   * the place on the sky (RA/Dec) the view was left on, or, with the selected Sun, Moon or planet in the view, its
+   * place beside that (they move among the stars: the Moon its width an hour); moved by hand, it keeps the new place.
+   */
+  trackSky() {
+    if (!(this.fov < 2) || this.opts.follow || !this.site) { this.tracked = null; return; }
+    const ms = this.chartMs, m = this.matrix(ms), t = this.tracked;
+    if (t && t.az === this.viewAz && t.alt === this.viewAlt && t.ms !== ms) {
+      const b = t.body && this.body(t.body), v = b ? unit(add(b.v, t.off)) : t.v;
+      const p = altAz(apply(m, v));
+      this.viewAz = p.az; this.viewAlt = clamp(p.alt, -10, 89.5);
+    }
+    if (t && t.az === this.viewAz && t.alt === this.viewAlt && t.ms === ms) return;
+    const v = applyT(m, hzVector(this.viewAlt, this.viewAz)), sel = this.selected, b = sel && this.body(sel.id);
+    const onBody = b && dot(b.v, v) > Math.cos(this.fov / 2 * D2R);
+    this.tracked = { v, body: onBody ? sel.id : null, off: onBody ? sub(v, b.v) : null, az: this.viewAz, alt: this.viewAlt, ms };
   }
 
   /**
@@ -818,8 +860,7 @@ class SkyView {
   magnificationText() {
     const f = this.cam.focal, side = Math.min(this.w, this.h);
     if (!(f > 0) || !(side > 0)) return "";
-    const e = this.eyepiece, afov = e && e.fieldDeg > 0 && e.magnification > 0 ? e.fieldDeg * e.magnification : 50;
-    const m = afov / (2 * Math.atan(side / 2 / f) * R2D);
+    const m = this.apparentField / (2 * Math.atan(side / 2 / f) * R2D);
     return `≈${m < 9.95 ? m.toFixed(1) : Math.round(m)}×`;
   }
 
@@ -940,8 +981,10 @@ class SkyView {
       const hz = apply(m, b.v);
       if (b.body === "Moon" && hz[2] > 0) moonLight = b.illum * clamp(hz[2] * 4, 0, 1);
       if (hz[2] < -.02) continue;
+      // Off screen, unless its disc reaches in (zoomed in on the Sun's or Moon's edge, its centre is far outside).
       const dir = S(hz), p = cam.project(dir);
-      if (!p || p[0] < -80 || p[1] < -80 || p[0] > w + 80 || p[1] > h + 80) continue;
+      const disc = pxPerDeg * (b.body === "Sun" ? .2666 : b.body === "Moon" ? .259 : (b.diam || TYPICAL_DIAM[b.body] || 0) / 7200), m80 = 80 + disc;
+      if (!p || p[0] < -m80 || p[1] < -m80 || p[0] > w + m80 || p[1] > h + m80) continue;
       let r;
       if (b.body === "Sun") {
         r = Math.max(7, pxPerDeg * .2666);
@@ -1314,7 +1357,7 @@ class SkyView {
     const when = d.toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short" }) + "  " + d.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit", hour12: false }) +
       (now ? "  (now)" : `  (${this.timeOffset > 0 ? "+" : ""}${this.timeOffset} h)`);
     const lst = norm360(gmstDeg(ms) + this.site.longitudeDeg) / 15, lstText = `${String(Math.floor(lst)).padStart(2, "0")}:${String(Math.floor(lst % 1 * 60)).padStart(2, "0")}`;
-    let top = `${when}   Sidereal ${lstText}     Field ${this.fov < 9.95 ? this.fov.toFixed(1) : Math.round(this.fov)}°   ${this.magnificationText()}`;
+    let top = `${when}   Sidereal ${lstText}     Field ${this.fov < .995 ? (this.fov * 60).toFixed(this.fov < .1665 ? 1 : 0) + "′" : this.fov < 9.95 ? this.fov.toFixed(1) + "°" : Math.round(this.fov) + "°"}   ${this.magnificationText()}`;
     if (this.opts.weather && this.weather) top += "\n" + (wx ? wx.line : "No weather forecast for this time");
     this.hud(ctx, top, 6, 6, false, false);
     if (this.mouse) {
@@ -1444,7 +1487,7 @@ class SkyView {
           return;
         }
         this.push = 0;
-        const fov = clamp(this.fov * (zoomIn ? 1 / 1.2 : 1.2), 1, 120);
+        const fov = clamp(this.fov * (zoomIn ? 1 / 1.2 : 1.2), Math.min(this.minFov(), 1), 120);
         if (zoomIn && !this.opts.follow) { // zoom towards the cursor
           const p = pos(e), target = altAz(fromScene(this.cam.unproject(p[0], p[1]))), t = 1 - fov / this.fov;
           this.viewAz = norm360(this.viewAz + norm180(target.az - this.viewAz) * t);

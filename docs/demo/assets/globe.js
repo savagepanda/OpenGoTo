@@ -35,6 +35,9 @@ const BODIES = {
   Neptune: { map: "neptune.jpg", ra: 299.36, dec: 43.46, w: d => 249.978 + 541.1397757 * d, flat: .017 },
 };
 
+// The made-up detail each body gets close up (see uDetail in the shader).
+const DETAIL = { Earth: 1, Moon: 2, Mercury: 2, Mars: 3, Jupiter: 4, Saturn: 4, Uranus: 4, Neptune: 4, Venus: 6, Sun: 5 };
+
 /**
  * The body's own axes in the equator's frame (J2000) at time ms: x to its prime meridian, z to its north pole.
  * For the Earth, `gmstDeg` (if given) puts the meridian of Greenwich where the view's coastlines have it.
@@ -71,7 +74,11 @@ uniform float uAmbient;    // how much of the night side shows
 uniform bool uDusty;       // airless and dusty (the Moon, Mercury): as bright at the limb as in the middle at full
 uniform sampler2D uMap;
 uniform bool uHasNight;
-uniform int uDetail;       // once the map's pixels show: 1 the Earth (sharpened, made-up terrain), 2 the Moon (sharpened, made-up craters)
+// Once the map's pixels show, it is sharpened and given made-up detail of the body's kind: 1 the Earth (terrain on
+// land), 2 the Moon and Mercury (craters), 3 Mars (terrain and a few craters), 4 the gas giants and Venus (swirls and
+// streaks along the bands), 5 the Sun (granulation), 6 Venus (as 4, but softer: its cloud deck is near featureless).
+// 0: none.
+uniform int uDetail;
 uniform sampler2D uNight;  // the Earth's lights at night
 uniform bool uHasRing;
 uniform sampler2D uRing;
@@ -218,6 +225,82 @@ vec3 craterNormal(vec3 n, vec3 b, float pix, float k, float l) {
   return normalize(n - gv);
 }
 
+// Clouds in bands (the gas giants, Venus): the map pulled about a little by eddies, along the bands more than across
+// them, and fine streaks along the bands (stretch times as long as wide, amp strong), each size once it can be drawn
+// without shimmer. b: the point in the body's own frame (z its pole); k: how far the map is drawn larger than it is.
+vec3 bandDetail(vec2 uv, vec3 b, float pix, float k, float stretch, float amp) {
+  vec2 size = vec2(textureSize(uMap, 0));
+  vec3 e = b * 60.;
+  vec2 warp = vec2(fbm(e) - .5, fbm(e + 17.3) - .5) * vec2(5., 1.5) / size * k;
+  vec3 c = sharpMap(uv + warp, k);
+  float v = 0., a = .5, f = 150.;
+  for (int i = 0; i < 4; i++) {
+    float w = 1. - smoothstep(.15, .35, f * pix);
+    if (w <= 0.) break;
+    v += a * w * (vnoise(vec3(b.xy * f, b.z * f * stretch) + float(i) * 5.3) - .5);
+    f *= 2.6; a *= .7;
+  }
+  return c * (1. + k * amp * v);
+}
+
+// The Sun's granulation: cells of hot gas about 1000 km across (700 to the radius), brightest in the middle, fading to
+// soft darker lanes between (where the nearest two cells' centres are about as near), each a little brighter or
+// darker, their edges roughened; and larger, fainter cells round them. As a factor on the Sun's brightness (a fifth
+// or so either way, as it is), 1 where it can't be drawn without shimmer.
+float granules(vec3 x) {
+  x += (vec3(vnoise(x * 2.1), vnoise(x * 2.1 + 9.2), vnoise(x * 2.1 + 4.7)) - .5) * .5;
+  vec3 i = floor(x), f = fract(x);
+  float d1 = 9., d2 = 9., lum = 0.;
+  for (int dz = -1; dz <= 1; dz++) for (int dy = -1; dy <= 1; dy++) for (int dx = -1; dx <= 1; dx++) {
+    vec3 c = vec3(dx, dy, dz), h = hash3(i + c);
+    float d = length(f - c - h);
+    if (d < d1) { d2 = d1; d1 = d; lum = h.x; } else if (d < d2) d2 = d;
+  }
+  return smoothstep(0., .5, d2 - d1) * (1. - .35 * d1) * (.85 + .3 * lum);
+}
+float granulation(vec3 b, float pix) {
+  float g = 1., f = 700.;
+  for (int i = 0; i < 2; i++) {
+    float w = 1. - smoothstep(.12, .3, f * pix);
+    if (w > 0.) g *= mix(1., .78 + .4 * granules(b * f + float(i) * 3.7), w * (i == 0 ? 1. : .35));
+    f *= .3;
+  }
+  return g;
+}
+
+// The slope of value noise at x, averaged with that of a second lattice turned against the first, so that the hills
+// don't sit in the rows of one lattice.
+vec3 hillSlope(vec3 x) {
+  const mat3 T = mat3(.6, 0., .8, 0., 1., 0., -.8, 0., .6) * mat3(1., 0., 0., 0., .6, .8, 0., -.8, .6);
+  vec3 z = T * x + 2.7;
+  float h = vnoise(x), hz = vnoise(z);
+  vec3 dx = vec3(vnoise(x + vec3(.2, 0., 0.)), vnoise(x + vec3(0., .2, 0.)), vnoise(x + vec3(0., 0., .2))) - h;
+  vec3 dz = vec3(vnoise(z + vec3(.2, 0., 0.)), vnoise(z + vec3(0., .2, 0.)), vnoise(z + vec3(0., 0., .2))) - hz;
+  return (dx + transpose(T) * dz) / .4;
+}
+
+// Mars's surface normal n (view frame) tilted by made-up rolling hills (value noise as height, its slope found from
+// steps a fifth of a cell each way), in cells of 17 km down to 600 m, each size once its cells are a good few pixels
+// across: relief the Sun lights, as darkening the colour with noise reads as stains on so even a map. Each size's
+// lattice is turned (R) so that their slopes, which line up with it, don't all line up the same way.
+vec3 hillNormal(vec3 n, vec3 b, float pix, float k) {
+  if (k <= 0.) return n;
+  const mat3 R = mat3(.36, .48, -.8, -.8, .6, 0., .48, .64, .6);
+  vec3 g = vec3(0.), y = b;
+  mat3 M = mat3(1.);
+  float f = 200., a = .16;
+  for (int o = 0; o < 4; o++) {
+    float w = 1. - smoothstep(.12, .25, f * pix);
+    if (w <= 0.) break;
+    vec3 x = y * f + float(o) * 4.3;
+    g += w * a * (transpose(M) * hillSlope(x));         // back to the body's frame
+    y = R * y; M = R * M; f *= 2.9; a *= .75;
+  }
+  vec3 gv = transpose(uBody) * (g * k);
+  gv -= n * dot(gv, n);
+  return normalize(n - gv);
+}
+
 // How much of the pixel the clouds cover: the model's cover where uv is (mapAt), broken up by noise so a part cover
 // shows as patches, as cloud does, rather than as a haze. b: the point in the body's own frame.
 float cloudAt(vec2 uv, vec3 b) {
@@ -256,14 +339,17 @@ void main() {
     vec2 uv = mapAt(pS);
     vec3 n = normalize(S(pS)), n0 = n, bp = uBody * pS;
     float pix, k = magnified(bp, pix);
-    vec3 col = uDetail > 0 ? sharpMap(uv, k) : texture(uMap, uv).rgb;
+    vec3 col = uDetail == 4 && k > 0. ? bandDetail(uv, bp, pix, k, 6., .55) : uDetail == 6 && k > 0. ? bandDetail(uv, bp, pix, k, 1.6, .18)
+      : uDetail > 0 ? sharpMap(uv, k) : texture(uMap, uv).rgb;
     if (uDetail == 1 && k > 0.) col = earthTerrain(col, bp, pix, k);
     if (uDetail == 2) n = craterNormal(n, bp, pix, k, dot(col, vec3(.3, .59, .11)));
+    if (uDetail == 3) n = hillNormal(craterNormal(n, bp, pix, k, .3), bp, pix, k);   // Mars: hills, and a few craters as on the Moon's seas
     float mu = max(dot(n, -d), 0.);
     if (uMode == 1) {
       // A warm white with a little of the map's granulation, darker towards the limb as it looks.
       float l = dot(col, vec3(.3, .59, .11));
       col = vec3(1., .86, .56) * (1. + .3 * (l - .5)) * (.55 + .5 * pow(mu, .45)) * 1.15;
+      if (uDetail == 5) col *= granulation(bp, pix);
     } else if (uMode == 0) {
       float mu0 = dot(n, uSun);
       float light = uDusty ? 2. * max(mu0, 0.) / (max(mu0, 0.) + mu + 1e-4) : max(mu0, 0.) * 1.1 + .05 * smoothstep(-.1, .1, mu0);
@@ -464,7 +550,7 @@ class GlobeRenderer {
     gl.uniform1i(u.uDusty, b.dusty ? 1 : 0);
     gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, map); gl.uniform1i(u.uMap, 0);
     gl.uniform1i(u.uHasNight, night && opts.lights !== false ? 1 : 0);
-    gl.uniform1i(u.uDetail, name === "Earth" ? 1 : name === "Moon" ? 2 : 0);
+    gl.uniform1i(u.uDetail, DETAIL[name] || 0);
     gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, night || map); gl.uniform1i(u.uNight, 1);
     gl.uniform1i(u.uHasRing, ring ? 1 : 0);
     gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D, ring || map); gl.uniform1i(u.uRing, 2);

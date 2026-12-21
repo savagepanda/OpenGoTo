@@ -147,6 +147,7 @@ function render() {
   renderAlignment();
   renderConnection();
   if (openPage === "settings") renderSettings(false);
+  if (S.settings) sky.setApertureMm(S.settings.apertureMm);
   setText("horizonStatus", S.horizonStatus);
   // Skyline: only to turn on or off once there is one.
   $("optSkyline").disabled = !S.hasHorizon;

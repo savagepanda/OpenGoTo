@@ -218,7 +218,7 @@ class CosmosView {
     if (!first) this.snapshot();
     this.level = level;
     const L = LEVELS[level];
-    this.cam.target = [0, 0, 0]; this.pinned = false; this.pinnedR = 0;
+    this.cam.target = [0, 0, 0]; this.pinned = false; this.pinnedR = 0; this.pinnedId = null;
     this.cam.dist = fromBelow ? L.start : L.max * .7;
     this.startView();
     if (dist) this.cam.dist = clamp(dist, L.min * 2, L.max * .9); // arriving from the level above at the same scale
@@ -319,7 +319,10 @@ class CosmosView {
 
   // --- data ---------------------------------------------------------------------------------------------
 
-  /** The solar system at ms, and how fast the Moon goes round the Earth (from the fetch before, or one 10 minutes on). */
+  /**
+   * The solar system at ms, and how fast the Earth, the Moon and each planet move (from the fetch before, or one
+   * 10 minutes on), so that between fetches they glide (systemAt) rather than jump at each.
+   */
   async fetchSystem(ms) {
     if (this.systemPending) return;
     this.systemPending = true;
@@ -328,19 +331,44 @@ class CosmosView {
       const sys = await get(ms);
       const prev = this.system && this.systemMs !== ms && Math.abs(ms - this.systemMs) < 3.6e6 ? { sys: this.system, ms: this.systemMs } : null;
       const other = prev || { sys: await get(ms + 600000), ms: ms + 600000 };
-      this.moonVel = mul(sub(other.sys.moon, sys.moon), 1 / (other.ms - ms));
+      const k = 1 / (other.ms - ms), vel = (a, b) => b ? mul(sub(b, a), k) : [0, 0, 0];
+      this.systemVel = {
+        earth: vel(sys.earth, other.sys.earth), moon: vel(sys.moon, other.sys.moon),
+        bodies: new Map(sys.bodies.map(b => [b.body, vel(b.xyz, (other.sys.bodies.find(x => x.body === b.body) || {}).xyz)])),
+      };
       this.system = sys;
       this.systemMs = ms;
+      this.systemCache = null;
       this.dirty = true;
     } catch (e) { /* try again on a later frame */ }
     finally { this.systemPending = false; }
   }
+  /** The solar system at ms: the last fetch, with the Earth, Moon and planets moved on at their speeds then. */
+  systemAt(ms) {
+    const sys = this.system, v = this.systemVel;
+    if (!sys || !v) return sys;
+    const dt = ms - this.systemMs;
+    if (!dt || Math.abs(dt) > 7 * 3.6e6) return sys;
+    if (this.systemCache && this.systemCache.ms === ms && this.systemCache.of === sys) return this.systemCache.sys;
+    const on = (p, u) => add(p, mul(u, dt));
+    const at = { ...sys, earth: on(sys.earth, v.earth), moon: on(sys.moon, v.moon),
+      bodies: sys.bodies.map(b => ({ ...b, xyz: on(b.xyz, v.bodies.get(b.body) || [0, 0, 0]) })) };
+    this.systemCache = { ms, of: sys, sys: at };
+    return at;
+  }
   /** Where the Moon is from the Earth at ms (AU, ecliptic), gliding on from the last fetch rather than jumping at each. */
   moonAt(ms) {
-    const sys = this.system;
+    const sys = this.systemAt(ms);
+    return sys ? sys.moon : null;
+  }
+  /** Where a body is in the solar-system level at ms (AU, ecliptic, from the Sun), as drawn there. */
+  systemPos(id, ms) {
+    const sys = this.systemAt(ms);
     if (!sys) return null;
-    const dt = ms - this.systemMs;
-    return this.moonVel && Math.abs(dt) < 3.6e6 ? add(sys.moon, mul(this.moonVel, dt)) : sys.moon;
+    if (id === "Earth") return sys.earth;
+    if (id === "Moon") return add(sys.earth, mul(sys.moon, this.opts.trueScale ? 1 : 40));
+    const b = sys.bodies.find(x => x.body === id);
+    return b ? b.xyz : id === "Sun" ? [0, 0, 0] : null;
   }
   async fetchOrbits() {
     if (this.orbitsPending) return;
@@ -403,7 +431,8 @@ class CosmosView {
     if (!this.active) return;
     requestAnimationFrame(tt => this.frame(tt));
     const ms = this.sky.chartMs, id = LEVELS[this.level].id;
-    if ((id === "earth" || id === "system") && (!this.system || Math.abs(ms - this.systemMs) > (id === "earth" ? 6e5 : 6 * 3.6e6))) this.fetchSystem(ms);
+    // Every 10 minutes of the time shown round the Earth or close to a body, else every 6 hours among the planets.
+    if ((id === "earth" || id === "system") && (!this.system || Math.abs(ms - this.systemMs) > (id === "earth" || this.pinnedR ? 6e5 : 6 * 3.6e6))) this.fetchSystem(ms);
     if (id === "earth" && this.opts.satellites !== false && Date.now() - this.orbitsAt > 10 * 60e3) this.fetchOrbits();
     if (id === "earth" && !this.coast) this.fetchCoast();
     if (id === "earth" && this.opts.weather !== false) this.fetchClouds(ms);
@@ -414,10 +443,12 @@ class CosmosView {
       this.dirty = true;
     }
     this.turnMs = id === "earth" ? ms : null;
-    // Centred on the Moon: the camera goes with it as it moves.
-    if (id === "earth" && this.pinnedR && this.system) {
-      this.cam.target = mul(rows(ECL_TO_EQ, this.moonAt(ms)), EARTH_RADII_PER_AU);
-      this.dirty = true;
+    // Centred on a body (the Moon round the Earth; a planet, the Moon or the Sun among the planets): the camera goes
+    // with it as it moves.
+    if (this.pinnedR && this.system && ms !== this.pinnedMs) {
+      const p = id === "earth" ? mul(rows(ECL_TO_EQ, this.moonAt(ms)), EARTH_RADII_PER_AU) : this.systemPos(this.pinnedId, ms);
+      if (p) { this.cam.target = p; this.dirty = true; }
+      this.pinnedMs = ms;
     }
     if (this.cam.roll) { // easing back to the level's own up after arriving from another level
       const roll = this.cam.roll * Math.exp(-Math.max(0, t - (this.rollT ?? t)) / 350);
@@ -443,11 +474,13 @@ class CosmosView {
     // The galaxies beyond the level, on the sky behind it (the Galaxies level has them all in place).
     if (level === "galaxy") this.drawSkyGalaxies(EQ_TO_GAL, o => o.distLy >= 1e6);
     else if (level === "earth") this.drawSkyGalaxies(null, undefined, v => hides(cam, [0, 0, 0], 1, add(cam.pos, mul(v, 1e6))));
+    // Close round a body, not the galaxies behind it.
+    else if (level === "system" && this.pinnedR) this.drawSkyGalaxies(frameM, undefined, v => hides(cam, cam.target, this.pinnedR, add(cam.pos, mul(v, 1e6))));
     else if (level !== "galaxies") this.drawSkyGalaxies(level === "stars" ? null : frameM);
     const info = level === "earth" ? this.drawEarthLevel(ms) : level === "system" ? this.drawSystemLevel(ms)
       : level === "stars" ? this.drawStarsLevel() : level === "galaxy" ? this.drawGalaxyLevel() : this.drawGalaxiesLevel();
     if (level === "earth") this.drawHorizon(null, this.sitePos(ms), info, .1, p => hides(cam, [0, 0, 0], 1, p));
-    else if (level === "system" && this.system) this.drawHorizon(EQ_TO_ECL, this.system.earth, info, .2); // smaller among the planets, which crowd round it
+    else if (level === "system" && this.system) this.drawHorizon(EQ_TO_ECL, this.systemAt(ms).earth, info, .2); // smaller among the planets, which crowd round it
     else if (DEEP[level]) this.drawHorizon(DEEP[level].m, DEEP[level].origin, info);
     this.drawLabels();
     this.drawHud(info);
@@ -677,7 +710,7 @@ class CosmosView {
   // --- the solar system -------------------------------------------------------------------------------------
 
   drawSystemLevel(ms) {
-    const ctx = this.ctx, cam = this.cam, sys = this.system;
+    const ctx = this.ctx, cam = this.cam, sys = this.systemAt(ms);
     const info = { title: "Solar system", lines: [] };
     if (!sys) { info.lines.push("Loading the planets…"); return info; }
     const earth = sys.earth, bodies = new Map(sys.bodies.map(b => [b.body, b]));
@@ -700,9 +733,12 @@ class CosmosView {
     list.sort((a, b) => len(sub(b.p, cam.pos)) - len(sub(a.p, cam.pos)));
     const colors = M.bodyColors, earthColor = [90, 150, 230];
     for (const o of list) {
+      // Close round a body: the others behind it are hidden, labels and all.
+      if (this.pinnedId && o.name !== this.pinnedId && hides(cam, cam.target, this.pinnedR, o.p)) continue;
       const r = this.shown(o.p, o.r, minPx[o.name] || 3.5), c = o.name === "Earth" ? earthColor : colors[o.name] || [200, 200, 200];
       let s;
-      const fromEarth = o.name === "Earth" ? null : (this.sky.body && this.sky.body(o.name) || {}).v, up = !fromEarth || this.isUp(fromEarth);
+      // Dimmed below the horizon, but not the body the camera is close round, which would look see-through.
+      const fromEarth = o.name === "Earth" ? null : (this.sky.body && this.sky.body(o.name) || {}).v, up = !fromEarth || o.name === this.pinnedId || this.isUp(fromEarth);
       if (!up) { ctx.save(); ctx.globalAlpha *= .35; }
       if (o.name === "Sun") s = drawSun(ctx, cam, o.p, r);
       else s = globe(ctx, cam, o.p, r, o.name, { ms, toWorld: eqToEcl, sun: unit(mul(o.p, -1)), gmst: o.name === "Earth" ? M.gmstDeg(ms) : null })
@@ -736,7 +772,10 @@ class CosmosView {
       } else info.lines.push(this.onText(b));
     } else info.lines.push("Connect the telescope to see where it points.");
     if (!this.opts.trueScale) info.lines.push("Sizes enlarged to be seen, and the Moon's orbit 40× (View ▸ True scale)");
-    info.title = `Solar system · seen from ${fmt(len(sub(cam.pos, cam.target)))} AU`;
+    // Close to a body, how high above it, in km.
+    const pinned = this.pinnedId && list.find(o => o.name === this.pinnedId);
+    info.title = pinned ? `${pinned.label} · seen from ${fmt((len(sub(cam.pos, pinned.p)) - pinned.r) * AU_KM)} km above it`
+      : `Solar system · seen from ${fmt(len(sub(cam.pos, cam.target)))} AU`;
     return info;
   }
 
@@ -1371,13 +1410,10 @@ class CosmosView {
   }
   /** Turns the camera round a body instead of the level's centre (double-click); the Sun or Earth's centre to go back. */
   centreOn(id) {
-    const sys = this.system, level = LEVELS[this.level].id;
+    const sys = this.systemAt(this.sky.chartMs), level = LEVELS[this.level].id;
     let p = null;
-    if (level === "system" && sys) {
-      if (id === "Earth") p = sys.earth;
-      else if (id === "Moon") p = add(sys.earth, mul(sys.moon, this.opts.trueScale ? 1 : 40));
-      else { const b = sys.bodies.find(x => x.body === id); if (b) p = b.xyz; }
-    } else if (level === "earth" && id === "Moon" && sys) p = mul(rows(ECL_TO_EQ, this.moonAt(this.sky.chartMs)), EARTH_RADII_PER_AU);
+    if (level === "system" && sys) p = this.systemPos(id, this.sky.chartMs);
+    else if (level === "earth" && id === "Moon" && sys) p = mul(rows(ECL_TO_EQ, this.moonAt(this.sky.chartMs)), EARTH_RADII_PER_AU);
     else if (DEEP[level]) {
       const o = id === "Sun" ? null : this.sky.byId && this.sky.byId.get(id);
       p = id === "Sun" ? DEEP[level].origin : o && o.distLy > 0 ? this.place(level, o) : null;
@@ -1385,8 +1421,13 @@ class CosmosView {
     if (!p) return;
     const keep = this.cam.pos;
     this.cam.target = p; this.pinned = !(id === "Sun" && DEEP[level]) && !(id === "Earth" && level === "system");
-    // Round the Moon, the camera may come down to just above it, to look at it close (globe.js adds detail there).
-    this.pinnedR = level === "earth" && id === "Moon" ? MOON_KM / EARTH_KM : 0;
+    // Round the Moon (round the Earth), or a planet, the Moon or the Sun (among the planets), the camera may come down
+    // to just above it, to look at it close (globe.js adds detail there). Not the Earth: closer in is its own level.
+    const b = level === "system" && sys && sys.bodies.find(x => x.body === id);
+    this.pinnedR = level === "earth" && id === "Moon" ? MOON_KM / EARTH_KM
+      : level === "system" && id === "Moon" ? MOON_KM / AU_KM
+      : b && b.radiusKm > 0 ? b.radiusKm / AU_KM : 0;
+    this.pinnedId = this.pinnedR ? id : null; this.pinnedMs = null;
     this.cam.dist = Math.max(LEVELS[this.level].min * 2, Math.min(this.cam.dist, len(sub(keep, p))));
     this.dirty = true;
   }
