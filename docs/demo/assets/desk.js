@@ -1016,17 +1016,20 @@ const cosmos = new CosmosView({
   onSelect: id => /^(sat|ac):/.test(id) ? pickMover(id) : pickObject(id),
   onActive: on => { $("map").hidden = on || !opts.map; $("horizonBtn").hidden = !on; },
 });
-// Scrolling out past the widest sky fills a bar; once full, the sky gives way to the Earth.
+// Scrolling out past the widest sky fills a bar; once full, the sky gives way to the Earth. Scrolling in past the
+// Earth's nearest fills it too, and then the Earth gives way to the field again.
 let hintTimer = 0;
-sky.onZoomOutPastWidest = k => {
+function pushHint(k, text, done) {
   const hint = $("cosmosHint");
   clearTimeout(hintTimer);
-  if (!opts.cosmos) return;
-  if (k >= 1) { hint.hidden = true; cosmos.enter(0); return; }
+  if (k >= 1) { hint.hidden = true; done(); return; }
+  hint.firstChild.textContent = text;
   hint.hidden = false;
   hint.querySelector("b").style.width = `${Math.round(k * 100)}%`;
   hintTimer = setTimeout(() => { hint.hidden = true; }, 700); // the push starts over after a pause
-};
+}
+sky.onZoomOutPastWidest = k => { if (opts.cosmos) pushHint(k, "Keep scrolling to zoom out into space", () => cosmos.enter(0)); };
+cosmos.onZoomInPastNearest = k => pushHint(k, "Keep scrolling to zoom back into the field", () => cosmos.exit());
 
 const map = new MiniMap($("map"), $("mapCanvas"), {
   tileUrl: (z, x, y) => `https://tile.openstreetmap.org/${z}/${x}/${y}.png`,

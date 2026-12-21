@@ -47,6 +47,7 @@ const EQ_TO_SG = EQ_TO_GAL.map((_, i) => [0, 1, 2].map(j => GAL_TO_SG[i][0] * EQ
 /** The Sun in the Milky Way (thousand light-years from the centre; a little north of the plane). */
 const SUN_GAL = [-26.7, 0, .065];
 const CLOUD_STEP = 3 * 3.6e6; // the cloud forecast's step (ms)
+const PUSH_IN = 400; // how far to keep scrolling in at the Earth's nearest to go back to the field (as the sky's PUSH_OUT)
 const SIDEREAL_DEG_PER_MS = 360.98564736629 / 86400000; // how fast the Earth turns
 const EARTH_KM = 6371, AU_KM = 149597870.7, C_KM_S = 299792.458, EARTH_RADII_PER_AU = AU_KM / EARTH_KM;
 const MOON_KM = 1737.4;
@@ -186,8 +187,8 @@ function seeded(seed) {
 }
 
 class CosmosView {
-  constructor({ sky, canvas, crumbs, area, api, fetchBytes, onSelect, onActive }) {
-    Object.assign(this, { sky, canvas, crumbs, area, api, fetchBytes, onSelect, onActive });
+  constructor({ sky, canvas, crumbs, area, api, fetchBytes, onSelect, onActive, onZoomInPastNearest }) {
+    Object.assign(this, { sky, canvas, crumbs, area, api, fetchBytes, onSelect, onActive, onZoomInPastNearest });
     this.ctx = canvas.getContext("2d");
     this.cam = new OrbitCamera();
     this.level = -1; // the field (the Sky view)
@@ -1311,8 +1312,20 @@ class CosmosView {
       const L = LEVELS[this.level], out = e.deltaY > 0;
       const d = this.cam.dist * (out ? 1.15 : 1 / 1.15);
       if (out && d > L.max) { if (this.level + 1 < LEVELS.length) this.enter(this.level + 1, true); return; }
+      if (out) this.push = 0;
       if (!out && d < L.min) {
-        if (this.level <= 0) { this.exit(); return; }
+        if (this.level <= 0) {
+          // As near as it goes: first all the way in, then keep scrolling in, a few notches' worth, to go back to
+          // the field (as the sky asks before it gives way to the Earth), so one turn too many doesn't leave.
+          if (this.cam.dist > L.min * 1.001) { this.cam.dist = L.min; this.push = 0; this.dirty = true; return; }
+          const step = Math.min(Math.abs(e.deltaY) * (e.deltaMode === 1 ? 33 : e.deltaMode === 2 ? 800 : 1), 150);
+          const push = performance.now() - (this.pushAt || 0) < 700 ? (this.push || 0) + step : step;
+          this.pushAt = performance.now();
+          this.push = push >= PUSH_IN ? 0 : push;
+          if (this.onZoomInPastNearest) this.onZoomInPastNearest(Math.min(push / PUSH_IN, 1));
+          else if (push >= PUSH_IN) this.exit();
+          return;
+        }
         // Between the deep levels, keep the scale: the same distance in the next level's units.
         const now = DEEP[L.id], next = DEEP[LEVELS[this.level - 1].id];
         this.enter(this.level - 1, false, now && next ? d * now.unit / next.unit : 0);
