@@ -158,6 +158,8 @@ const KIND_COLORS = {
 const GROUPS = [["Virgo cluster", "M 87"], ["Coma cluster", "C 35"], ["Perseus cluster", "C 24"], ["M81 group", "M 81"],
   ["Sculptor group", "C 65"], ["Leo triplet", "M 66"], ["Local Group", "M 31"]];
 const LY_AU = 63241.08, PC_LY = 3.26156, SUN_ABS_MAG = 4.83;
+/** The faintest the eye sees on a dark, moonless night: the horizon dome reaches out to the farthest thing this bright. */
+const EYE_LIMIT_MAG = 6;
 // The observable universe round us, in million light-years to where things are now (comoving distance, in a flat
 // ΛCDM universe with Planck 2018's H0 67.7 km/s/Mpc and Ωm 0.31, 13.8 billion years old): its edge, the particle
 // horizon, as far as light has had time to come from; the cosmic microwave background, the glow of the hot young
@@ -480,6 +482,13 @@ class CosmosView {
     this.hits = []; this.labels = [];
     this.hzM = this.sky.site ? M.eqToHz(this.sky.site.latitudeDeg, this.sky.site.longitudeDeg, ms) : null;
     const level = LEVELS[this.level].id, frameM = level === "earth" ? null : EQ_TO_ECL;
+    // The horizon dome reaches as far as the eye can see: far past the Earth and the planets, round the sky behind
+    // them (so the sky that is up is shaded first, under everything); its edge only comes into view among the galaxies.
+    const reach = this.eyeReach();
+    const dome = level === "earth" ? { m: null, apex: this.sitePos(ms), R: reach.ly * LY_AU * EARTH_RADII_PER_AU, hidden: p => hides(cam, [0, 0, 0], 1, p) }
+      : level === "system" && this.system ? { m: EQ_TO_ECL, apex: this.systemAt(ms).earth, R: reach.ly * LY_AU }
+      : DEEP[level] ? { m: DEEP[level].m, apex: DEEP[level].origin, R: reach.ly / DEEP[level].unit } : null;
+    if (dome) this.drawDomeSky(dome);
     if (level === "earth" || level === "system") this.drawStars(frameM);
     // The galaxies beyond the level, on the sky behind it (the Galaxies level has them all in place).
     if (level === "galaxy") this.drawSkyGalaxies(EQ_TO_GAL, o => o.distLy >= 1e6);
@@ -489,9 +498,7 @@ class CosmosView {
     else if (level !== "galaxies") this.drawSkyGalaxies(level === "stars" ? null : frameM);
     const info = level === "earth" ? this.drawEarthLevel(ms) : level === "system" ? this.drawSystemLevel(ms)
       : level === "stars" ? this.drawStarsLevel() : level === "galaxy" ? this.drawGalaxyLevel() : this.drawGalaxiesLevel();
-    if (level === "earth") this.drawHorizon(null, this.sitePos(ms), info, .1, p => hides(cam, [0, 0, 0], 1, p));
-    else if (level === "system" && this.system) this.drawHorizon(EQ_TO_ECL, this.systemAt(ms).earth, info, .2); // smaller among the planets, which crowd round it
-    else if (DEEP[level]) this.drawHorizon(DEEP[level].m, DEEP[level].origin, info);
+    if (dome) this.drawHorizon(dome, info, reach);
     this.drawLabels();
     this.drawHud(info);
     if (this.fade) {
@@ -1279,35 +1286,72 @@ class CosmosView {
     const i = Math.floor(az) % 360, j = (i + 1) % 360, t = az - Math.floor(az), a = hz[i], b = hz[j];
     return Math.max(0, a != null && b != null ? a + (b - a) * t : a ?? b ?? 0);
   }
+  /** The farthest object with a distance that the eye can see on a dark night, and how far it is (light-years). */
+  eyeReach() {
+    const list = this.withDistance();
+    if (this.reachFrom !== list) {
+      this.reachFrom = list;
+      let o = null;
+      for (const x of list) if (x.mag != null && x.mag <= EYE_LIMIT_MAG && (!o || x.distLy > o.distLy)) o = x;
+      this.reach = { o, ly: o ? o.distLy : 2.7e6 };
+    }
+    return this.reach;
+  }
   /** Whether a direction among the stars is above the site's horizon (and skyline) at the time shown: what the telescope can reach. */
   isUp(v) {
     if (!this.hzM || this.opts.horizonDome === false) return true;
     const h = unit(M.apply(this.hzM, v)), alt = Math.asin(clamp(h[2], -1, 1)) / D2R;
     return alt > this.skylineAt(Math.atan2(h[0], h[1]) / D2R);
   }
+  /** A point on the horizon dome (frame, apex, radius R) at an altitude and azimuth. */
+  domePoint(frameM, apex, R) {
+    return (alt, az) => { const e = M.applyT(this.hzM, M.hzVector(alt, az)); return add(apex, mul(frameM ? rows(frameM, e) : e, R)); };
+  }
+  /**
+   * From inside the horizon dome, the sky it covers, the part that is up, shaded faintly: one path of small
+   * patches (5° by 5°) of the dome in front of the camera, filled at once so they don't show seams.
+   */
+  drawDomeSky({ m, apex, R }) {
+    if (!this.hzM || this.opts.horizonDome === false || len(sub(this.cam.pos, apex)) > R) return;
+    const ctx = this.ctx, cam = this.cam, at = this.domePoint(m, apex, R), lim = (this.w + this.h) * 4;
+    const grid = [];
+    for (let az = 0; az <= 360; az += 5) {
+      const lo = this.skylineAt(az);
+      grid.push(Array.from({ length: 19 }, (_, i) => cam.project(at(lo + (90 - lo) * i / 18, az))));
+    }
+    ctx.beginPath();
+    const ok = q => q && Math.abs(q[0]) < lim && Math.abs(q[1]) < lim;
+    for (let j = 0; j + 1 < grid.length; j++) for (let i = 0; i < 18; i++) {
+      const quad = [grid[j][i], grid[j + 1][i], grid[j + 1][i + 1], grid[j][i + 1]];
+      if (!quad.every(ok)) continue;
+      quad.forEach((q, k) => k ? ctx.lineTo(q[0], q[1]) : ctx.moveTo(q[0], q[1])); ctx.closePath();
+    }
+    ctx.fillStyle = `rgba(${COLORS.horizon},.07)`; ctx.fill("nonzero");
+  }
   /**
    * The sky above the site's horizon at the time shown, as a dome over `apex` (the Earth, or the Sun when
    * the Earth is too close to it to tell apart): its rim follows the horizon or the skyline, with the
-   * compass points on it and the zenith above. Everything inside it, out to any distance, is up.
+   * compass points on it and the zenith above. Everything inside it is up; its radius R (in the level's units)
+   * is `reach`, as far as the eye can see, so near the Earth it spans the sky round the camera, and only among
+   * the galaxies does the camera get out of it and see it whole, shaded.
    */
-  drawHorizon(frameM, apex, info, size = .3, hidden = () => false) {
+  drawHorizon({ m: frameM, apex, R, hidden = () => false }, info, reach) {
     if (!this.hzM || this.opts.horizonDome === false) return;
     const ctx = this.ctx, cam = this.cam, c = COLORS.horizon, shown = p => !hidden(p);
-    const R = len(sub(cam.pos, apex)) * size;
-    const at = (alt, az) => { const e = M.applyT(this.hzM, M.hzVector(alt, az)); return add(apex, mul(frameM ? rows(frameM, e) : e, R)); };
+    const outside = len(sub(cam.pos, apex)) > R, at = this.domePoint(frameM, apex, R);
     const rim = [];
     for (let az = 0; az <= 360; az += 4) rim.push(at(this.skylineAt(az), az));
     ctx.save();
     // Stacked rings, the rim and then every 15° up, shaded so that the dome brightens towards the zenith.
     const ring = k => Array.from({ length: 91 }, (_, i) => { const az = i * 4, lo = this.skylineAt(az); return at(lo + (90 - lo) * k, az); });
-    for (let k = 0; k < 1; k += 1 / 6) {
+    for (let k = 0; k < 1 && outside; k += 1 / 6) { // from inside, it is all round: no shading
       const pts = ring(k), qs = pts.map(p => cam.project(p));
       if (qs.some(q => !q) || pts.some(hidden)) continue;
       ctx.fillStyle = `rgba(${c},.045)`; ctx.beginPath();
       qs.forEach((q, i) => i ? ctx.lineTo(q[0], q[1]) : ctx.moveTo(q[0], q[1])); ctx.closePath(); ctx.fill();
     }
     ctx.lineWidth = 1;
-    ctx.strokeStyle = `rgba(${c},.24)`;
+    ctx.strokeStyle = `rgba(${c},${outside ? .24 : .14})`;
     for (const k of [1 / 3, 2 / 3]) this.polyline(ring(k), shown);
     for (let az = 0; az < 360; az += 30) this.polyline(Array.from({ length: 31 }, (_, i) => at(this.skylineAt(az) + (90 - this.skylineAt(az)) * i / 30, az)), shown);
     ctx.strokeStyle = `rgba(${c},.6)`; ctx.lineWidth = 1.4;
@@ -1321,7 +1365,10 @@ class CosmosView {
     }
     const z = !hidden(at(90, 0)) && cam.project(at(90, 0));
     if (z) this.labels.push({ text: "Your zenith", x: z[0], y: z[1], offset: 4, color: `rgb(${c})`, size: 11, priority: 74 });
-    info.lines.push(`Green dome: your sky ${this.sky.horizon && this.opts.skyline !== false ? "above your skyline" : "above the horizon"} at the time shown; what is outside it is below the horizon and dimmed`);
+    const far = reach.o ? `${reach.o.messier || reach.o.name}, ${lyText(reach.ly)} away` : lyText(reach.ly);
+    info.lines.push(`Green dome: your sky ${this.sky.horizon && this.opts.skyline !== false ? "above your skyline" : "above the horizon"} at the time shown; what is below it is dimmed`);
+    info.lines.push(outside ? `The dome reaches as far as the eye can see on a dark night (${far}); past it, only a telescope shows them`
+      : `It reaches as far as the eye can see on a dark night, out to ${far}: zoom out to the galaxies to see its edge`);
   }
 
   // --- drawing helpers ----------------------------------------------------------------------------------
