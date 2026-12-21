@@ -425,6 +425,7 @@ document.querySelectorAll("#viewFly [data-opt]").forEach(cb => cb.onchange = () 
 $("wxRender").onchange = e => { opts.weather = e.target.checked; applyOptions(); }; // (the Weather panel's shortcut to View ▸ Weather)
 $("optEase").oninput = () => { opts.ease = +$("optEase").value; applyOptions(); };
 $("horizonBtn").onclick = () => { opts.horizonDome = opts.horizonDome === false; applyOptions(); };
+$("northBtn").onclick = () => cosmos.northUp();
 $("resetZoom").onclick = () => cosmos.active ? cosmos.reset() : sky.resetCamera();
 $("zoomOutBtn").onclick = () => { closeFlyouts(); cosmos.enter(0); };
 
@@ -481,6 +482,8 @@ document.addEventListener("keydown", e => {
     api("stop", {}).catch(fail);
     return;
   }
+  // Out in space, N turns the view so north is up.
+  if (cosmos.active && !typing() && !e.ctrlKey && !e.metaKey && !e.altKey && (e.key === "n" || e.key === "N")) { cosmos.northUp(); return; }
   if (typing() || !S || !S.telescope.connected) return;
   const m = keyMoves[e.key];
   if (!m) return;
@@ -1017,7 +1020,7 @@ const cosmos = new CosmosView({
   sky, canvas: $("cosmos"), crumbs: $("cosmosCrumbs"), area: $("skyArea"), api,
   fetchBytes: null,
   onSelect: id => /^(sat|ac):/.test(id) ? pickMover(id) : pickObject(id),
-  onActive: on => { $("map").hidden = on || !opts.map; $("horizonBtn").hidden = !on; },
+  onActive: on => { $("map").hidden = on || !opts.map; $("horizonBtn").hidden = !on; $("northBtn").hidden = !on; },
 });
 // Scrolling out past the widest sky fills a bar; once full, the sky gives way to the Earth. Scrolling in past the
 // Earth's nearest fills it too, and then the Earth gives way to the field again.

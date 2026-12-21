@@ -150,6 +150,21 @@ class OrbitCamera {
     nd = add(mul(nd, Math.cos(b)), mul(u, Math.sin(b)));
     this.dir = nd; this.upv = nu;
   }
+  /** Turns the screen round the line of sight, clockwise for a positive angle (the scene turns the other way). */
+  roll(deg) {
+    const d = this.dir, u = this.upv, r = cross(mul(d, -1), u);
+    this.upv = add(mul(u, cosD(deg)), mul(r, sinD(deg)));
+  }
+  /**
+   * How far to roll (degrees) to put the level's north (z) straight up on the screen, keeping the way it looks;
+   * 0 when looking along the axis, where there is no north to put up.
+   */
+  northUpRoll() {
+    const d = unit(this.dir), z = [0, 0, 1], t = sub(z, mul(d, dot(z, d)));
+    if (len(t) < 1e-6) return 0;
+    const u = this.upv, r = cross(mul(d, -1), u);
+    return Math.atan2(dot(t, r), dot(t, u)) * R2D;
+  }
   /** Turns the camera round the level's z axis (the Earth turning under it). */
   spin(deg) {
     const c = cosD(deg), s = sinD(deg), rz = v => [v[0] * c - v[1] * s, v[0] * s + v[1] * c, v[2]];
@@ -345,6 +360,17 @@ class CosmosView {
 
   /** Back to the level's own starting view. */
   reset() { if (this.active) this.enter(this.level, true); }
+  /**
+   * Rolls the view, keeping the way it looks, until the level's north is straight up: the Earth's axis round the
+   * Earth and among the stars, the ecliptic's pole among the planets, the galactic and supergalactic poles further out.
+   */
+  northUp() {
+    if (!this.active) return;
+    const deg = this.cam.northUpRoll();
+    if (Math.abs(deg) < .01) return;
+    this.northTurn = { deg, t0: performance.now(), done: 0 };
+    this.dirty = true;
+  }
 
   /** Where the camera starts: behind and above the beam's start, looking along the beam. */
   startView() {
@@ -529,6 +555,14 @@ class CosmosView {
       this.dirty = true;
     }
     this.turnMs = id === "earth" ? ms : null;
+    // Turning to north up: the rest of the roll, eased over a third of a second.
+    if (this.northTurn) {
+      const k = Math.min((t - this.northTurn.t0) / 350, 1), e = k * k * (3 - 2 * k);
+      this.cam.roll(this.northTurn.deg * (e - this.northTurn.done));
+      this.northTurn.done = e;
+      if (k >= 1) this.northTurn = null;
+      this.dirty = true;
+    }
     // Centred on a body (the Moon round the Earth; a planet, the Moon or the Sun among the planets): the camera goes
     // with it as it moves.
     if (this.pinnedR && this.system && ms !== this.pinnedMs) {
@@ -1639,7 +1673,7 @@ class CosmosView {
   }
   /** What this level shows, top left, as the Sky view's read-out. */
   drawHud(info) {
-    const ctx = this.ctx, lines = [info.title, ...info.lines, "Drag to turn · wheel to zoom · Esc for the sky"];
+    const ctx = this.ctx, lines = [info.title, ...info.lines, "Drag to turn · Shift-drag to roll · N for north up · wheel to zoom · Esc for the sky"];
     ctx.font = `12px ${FONT}`;
     const w = Math.max(...lines.map(l => ctx.measureText(l).width)) + 16, h = lines.length * 16 + 8;
     ctx.fillStyle = COLORS.hudBg; ctx.fillRect(8, 8, w, h);
@@ -1655,13 +1689,19 @@ class CosmosView {
   wire() {
     const el = this.canvas, pos = e => { const r = el.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
     let drag = null;
-    el.addEventListener("pointerdown", e => { if (e.button === 0) { drag = { at: pos(e), moved: false }; el.setPointerCapture(e.pointerId); } });
+    el.addEventListener("pointerdown", e => { if (e.button === 0) { drag = { at: pos(e), moved: false }; el.setPointerCapture(e.pointerId); this.northTurn = null; } });
     el.addEventListener("pointermove", e => {
       if (!drag) return;
       const p = pos(e), dx = p[0] - drag.at[0], dy = p[1] - drag.at[1];
       if (!drag.moved && Math.hypot(dx, dy) < 3) return;
       drag.moved = true; drag.at = p;
-      this.cam.turn(dx * .3, dy * .3);
+      // With Shift, the drag rolls the view round its middle instead: the angle the pointer sweeps round the centre.
+      if (e.shiftKey) {
+        const c = [this.w / 2, this.h / 2], a0 = Math.atan2(p[1] - dy - c[1], p[0] - dx - c[0]), a1 = Math.atan2(p[1] - c[1], p[0] - c[0]);
+        let da = (a1 - a0) * R2D;
+        da = ((da + 540) % 360) - 180;
+        this.cam.roll(-da);
+      } else this.cam.turn(dx * .3, dy * .3);
       this.dirty = true;
     });
     el.addEventListener("pointerup", e => {
