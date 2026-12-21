@@ -26,6 +26,10 @@ Hand-compiled and rounded from the literature (facts, not a copied work): the gl
 
 Hand-compiled and rounded from the literature (facts, not a copied work): the galaxy clusters' centres from the Abell catalogue (Abell, Corwin & Olowin 1989, ApJS 70, 1) and their brightest galaxies, the superclusters, great walls and voids as commonly cited, Laniakea and the Great Attractor after Tully et al. (2014, Nature 513, 71), and the far ones' distances from their redshifts in a flat ΛCDM universe with Planck 2018's parameters (Planck Collaboration 2020, A&A 641, A6).
 
+### 2MASS Redshift Survey: `src/OpenGoTo.Server/Pages/data/galaxies.bin`
+
+The galaxies of the cosmic web are the 2MASS Redshift Survey (Huchra et al. 2012, *The 2MASS Redshift Survey—Description and Data Release*, ApJS 199, 26), via VizieR catalogue J/ApJS/199/26 (doi:10.26093/cds/vizier.21990026), freely distributed by the CDS. `tools/build_galaxies.py` keeps each galaxy's position, Ks magnitude and a distance worked out from its redshift. This publication makes use of data products from the Two Micron All Sky Survey, which is a joint project of the University of Massachusetts and the Infrared Processing and Analysis Center/California Institute of Technology, funded by the National Aeronautics and Space Administration and the National Science Foundation. This research has made use of the VizieR catalogue access tool, CDS, Strasbourg, France.
+
 ### Natural Earth: `src/OpenGoTo.Core/Data/coastlines.txt`
 
 The coastlines of the globe are made with [Natural Earth](https://www.naturalearthdata.com) (1:110m coastlines), free vector and raster map data in the public domain, simplified to 0.1° by `tools/build_coastlines.py`.

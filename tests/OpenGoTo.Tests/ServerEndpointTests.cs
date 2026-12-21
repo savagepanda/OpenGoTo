@@ -99,6 +99,14 @@ public sealed class ServerEndpointTests : IAsyncLifetime
         }
         using (var ring = await plain.GetAsync("r/main/assets/textures/saturn-ring.png")) Assert.Equal("image/png", ring.Content.Headers.ContentType?.MediaType);
         using (var text = await plain.GetAsync("r/main/assets/textures.moon.jpg")) Assert.Equal(HttpStatusCode.NotFound, text.StatusCode);
+        // The survey's galaxies, for the zoomed-out sky's cosmic web.
+        using (var galaxies = await plain.GetAsync("r/main/assets/data/galaxies.bin"))
+        {
+            Assert.Equal(HttpStatusCode.OK, galaxies.StatusCode);
+            Assert.Equal("application/octet-stream", galaxies.Content.Headers.ContentType?.MediaType);
+            Assert.Equal("GXY1"u8.ToArray(), (await galaxies.Content.ReadAsByteArrayAsync())[..4]);
+        }
+        using (var page = await plain.GetAsync("r/main/assets/data/desk.js")) Assert.Equal(HttpStatusCode.NotFound, page.StatusCode);
         using (var other = await plain.GetAsync("r/nobody/")) Assert.Equal(HttpStatusCode.NotFound, other.StatusCode);
     }
 

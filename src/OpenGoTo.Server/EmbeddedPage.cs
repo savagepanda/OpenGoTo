@@ -4,7 +4,7 @@ using System.Security.Cryptography;
 namespace OpenGoTo.Server;
 
 /// <summary>
-/// The server's own pages (Pages/*.html, *.js, *.css), and the textures the sky draws with (Pages/textures),
+/// The server's own pages (Pages/*.html, *.js, *.css), the textures the sky draws with (Pages/textures) and its data (Pages/data),
 /// embedded in the assembly.
 /// </summary>
 public static class EmbeddedPage
@@ -12,7 +12,7 @@ public static class EmbeddedPage
     private static readonly ConcurrentDictionary<string, string> Cache = new();
     private static readonly ConcurrentDictionary<string, (byte[] Bytes, string ETag)> BinaryCache = new();
 
-    // A page's name is what follows ".Pages." ("desk.js"); a texture's is "textures." and its file name.
+    // A page's name is what follows ".Pages." ("desk.js"); a texture's is "textures." and its file name, a data file's "data.".
     private static readonly Dictionary<string, string> Resources = typeof(EmbeddedPage).Assembly.GetManifestResourceNames()
         .ToDictionary(n => n[(n.IndexOf(".Pages.", StringComparison.Ordinal) + ".Pages.".Length)..], n => n, StringComparer.Ordinal);
 

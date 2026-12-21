@@ -412,6 +412,22 @@ curl.exe -L -o data/raw/naturalearth/ne_110m_coastline.geojson https://raw.githu
 python -I tools/build_coastlines.py
 ```
 
+### Rebuilding the cosmic web
+
+The Galaxies level draws the 43,000 galaxies of the 2MASS Redshift Survey (Huchra et al. 2012) at their redshift distances.
+
+```powershell
+mkdir data/raw/2mrs
+```
+
+```powershell
+curl.exe -g -L -o data/raw/2mrs/j_apjs_199_26_table3.tsv "https://vizier.cfa.harvard.edu/viz-bin/asu-tsv?-source=J/ApJS/199/26/table3&-out=RAJ2000,DEJ2000,Kcmag,cz&-out.max=unlimited"
+```
+
+```powershell
+python -I tools/build_galaxies.py
+```
+
 ### Rebuilding the constellation figures
 
 ```powershell

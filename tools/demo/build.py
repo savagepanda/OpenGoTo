@@ -76,6 +76,9 @@ def main():
     textures = os.path.join(OUT, "assets", "textures")
     shutil.rmtree(textures, ignore_errors=True)
     shutil.copytree(os.path.join(PAGES, "textures"), textures)
+    data = os.path.join(OUT, "assets", "data")
+    shutil.rmtree(data, ignore_errors=True)
+    shutil.copytree(os.path.join(PAGES, "data"), data)
     for name in ("demo.js", "demo.css"):
         shutil.copyfile(os.path.join(ROOT, "tools", "demo", name), os.path.join(OUT, name))
     print("Built", OUT)
