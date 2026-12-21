@@ -518,8 +518,9 @@ class CosmosView {
       if (!moon) return;
       const r = this.shown(moon, moonR, 3), up = this.isUp(sub(moon, site));
       if (!up) { ctx.save(); ctx.globalAlpha *= .35; }
-      const s = globe(ctx, cam, moon, r, "Moon", { ms, sun: sunDir })
-        || drawSphere(ctx, cam, moon, r, sunDir, "rgb(190,186,175)", "rgba(10,10,14,.92)");
+      const mo = { ms, sun: sunDir, hidden: moonFar ? earthHides : null }, mapped = globe(ctx, cam, moon, r, "Moon", mo);
+      if (mapped) this.marks(cam, moon, r, "Moon", mo);
+      const s = mapped || drawSphere(ctx, cam, moon, r, sunDir, "rgb(190,186,175)", "rgba(10,10,14,.92)");
       if (!up) ctx.restore();
       if (s) this.hit(s, { id: "Moon", name: "Moon" }, 15, up ? "The Moon" : "The Moon (below the horizon)", up ? COLORS.label : COLORS.dim);
     };
@@ -529,7 +530,7 @@ class CosmosView {
     // Satellite orbits behind the Earth, then the globe, then what is in front of it.
     const sats = this.satellites(ms);
     this.strokeOrbits(sats, earthHides, true);
-    this.drawGlobe(ms, sunDir);
+    this.drawGlobe(ms, sunDir, moon && !moonFar ? p => hides(cam, moon, this.shown(moon, moonR, 3), p) : null);
     this.strokeOrbits(sats, earthHides, false);
     if (!moonFar) drawMoon();
 
@@ -635,7 +636,7 @@ class CosmosView {
   }
 
   /** The globe: oceans, the grid of latitude and longitude, the night side and a thin atmosphere. */
-  drawGlobe(ms, sunDir) {
+  drawGlobe(ms, sunDir, hidden) {
     const ctx = this.ctx, cam = this.cam, gmst = M.gmstDeg(ms);
     // Its map, lit by the Sun with the cities' lights on the night side and the clouds over it; else a plain ocean, darkened below.
     const { clouds, line } = this.cloudsAt(ms);
@@ -664,6 +665,8 @@ class CosmosView {
     const g = ctx.createRadialGradient(disc.x, disc.y, disc.r * .9, disc.x, disc.y, disc.r * 1.06);
     g.addColorStop(0, "rgba(120,180,255,0)"); g.addColorStop(.62, "rgba(120,180,255,.35)"); g.addColorStop(1, "rgba(120,180,255,0)");
     ctx.fillStyle = g; ctx.beginPath(); ctx.arc(disc.x, disc.y, disc.r * 1.06, 0, Math.PI * 2); ctx.fill();
+    // The major cities, once the globe is big enough (more as it grows), but not where the Moon is in front.
+    this.marks(cam, [0, 0, 0], 1, "Earth", { ms, gmst, sun: sunDir, hidden });
   }
 
   /** Satellites from the server's orbits: each orbit in Earth radii and, at the time shown now, where it is. */
@@ -741,8 +744,12 @@ class CosmosView {
       const fromEarth = o.name === "Earth" ? null : (this.sky.body && this.sky.body(o.name) || {}).v, up = !fromEarth || o.name === this.pinnedId || this.isUp(fromEarth);
       if (!up) { ctx.save(); ctx.globalAlpha *= .35; }
       if (o.name === "Sun") s = drawSun(ctx, cam, o.p, r);
-      else s = globe(ctx, cam, o.p, r, o.name, { ms, toWorld: eqToEcl, sun: unit(mul(o.p, -1)), gmst: o.name === "Earth" ? M.gmstDeg(ms) : null })
-        || drawSphere(ctx, cam, o.p, r, unit(mul(o.p, -1)), `rgb(${c.join(",")})`, "rgba(6,8,14,.9)");
+      else {
+        const go = { ms, toWorld: eqToEcl, sun: unit(mul(o.p, -1)), gmst: o.name === "Earth" ? M.gmstDeg(ms) : null };
+        s = globe(ctx, cam, o.p, r, o.name, go);
+        if (s) this.marks(cam, o.p, r, o.name, go);
+        else s = drawSphere(ctx, cam, o.p, r, unit(mul(o.p, -1)), `rgb(${c.join(",")})`, "rgba(6,8,14,.9)");
+      }
       if (!up) ctx.restore();
       if (!s) continue;
       this.hit(s, { id: o.name, name: o.label }, o.name === "Earth" ? 60 : o.name === "Sun" ? 70 : 40 - (up ? 0 : 10), o.label, o.name === "Earth" ? "rgb(140,190,255)" : up ? COLORS.label : COLORS.dim);
@@ -1251,6 +1258,8 @@ class CosmosView {
     const q = this.cam.project(p);
     return q ? Math.max(r, minPx * q[2] / this.cam.f) : r;
   }
+  /** The named places on a globe just drawn (globe.js): cities on the Earth, landmarks on the Moon and planets. */
+  marks(cam, c, r, name, opts) { if (window.Globes) Globes.markPlaces(this.ctx, cam, c, r, name, opts, this.labels); }
   hit(s, o, priority, text, color = COLORS.label) {
     this.hits.push({ x: s.x, y: s.y, r: Math.max(8, s.r), id: o.id, name: o.name });
     this.labels.push({ text, x: s.x, y: s.y, offset: s.r + 4, color, size: 12, priority });

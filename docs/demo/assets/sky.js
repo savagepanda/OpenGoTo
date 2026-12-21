@@ -975,7 +975,10 @@ class SkyView {
         const t = sub(sunDir, mul(dir, dot(sunDir, dir))), cosI = clamp(2 * b.illum - 1, -1, 1);
         sun = add(mul(dir, -cosI), mul(len(t) > 1e-9 ? unit(t) : [0, 1, 0], Math.sqrt(1 - cosI * cosI)));
       }
-      return Globes.draw(ctx, globeCam, mul(dir, far), 1, b.body, { toWorld, ms, sun, ...opts });
+      const o = { toWorld, ms, sun, ...opts }, drawn = Globes.draw(ctx, globeCam, mul(dir, far), 1, b.body, o);
+      // Close up, its landmarks named (the Moon's seas and craters, Mars's volcanoes and landers...).
+      if (drawn) Globes.markPlaces(ctx, globeCam, mul(dir, far), 1, b.body, o, this.labels);
+      return drawn;
     };
     for (const b of this.bodies || []) {
       const hz = apply(m, b.v);

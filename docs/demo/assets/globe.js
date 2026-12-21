@@ -38,6 +38,76 @@ const BODIES = {
 // The made-up detail each body gets close up (see uDetail in the shader).
 const DETAIL = { Earth: 1, Moon: 2, Mercury: 2, Mars: 3, Jupiter: 4, Saturn: 4, Uranus: 4, Neptune: 4, Venus: 6, Sun: 5 };
 
+// Places named on each globe once it is big enough on screen: [name, latitude, east longitude, rank], rank 1 shown
+// first (its radius PLACE_RADIUS[1] pixels on screen), 2 and 3 as it grows; on the planets and the Moon sooner than on
+// the Earth, as even at the sky view's highest power Mars is seldom more than 40 pixels across its radius. Longitudes are the maps' own
+// (all east-positive, 0 in the middle): Jupiter's Red Spot is where its map has it, as the real one drifts. A null
+// longitude is a band round the body, named where it faces the camera. The Earth's are its largest and best-known
+// cities, spread round the world.
+const PLACE_RADIUS = [0, 40, 110, 260], EARTH_PLACE_RADIUS = [0, 60, 160, 380];
+const PLACES = {
+  Earth: [
+    ["Tokyo", 35.68, 139.69, 1], ["Delhi", 28.61, 77.21, 1], ["Shanghai", 31.23, 121.47, 1], ["Beijing", 39.9, 116.4, 1],
+    ["Mumbai", 19.08, 72.88, 1], ["Cairo", 30.04, 31.24, 1], ["Moscow", 55.76, 37.62, 1], ["Istanbul", 41.01, 28.98, 1],
+    ["London", 51.51, -.13, 1], ["Paris", 48.86, 2.35, 1], ["New York", 40.71, -74.01, 1], ["Los Angeles", 34.05, -118.24, 1],
+    ["Mexico City", 19.43, -99.13, 1], ["São Paulo", -23.55, -46.63, 1], ["Buenos Aires", -34.6, -58.38, 1], ["Lagos", 6.52, 3.38, 1],
+    ["Jakarta", -6.21, 106.85, 1], ["Sydney", -33.87, 151.21, 1], ["Seoul", 37.57, 126.98, 1], ["Bangkok", 13.76, 100.5, 1],
+    ["Lima", -12.05, -77.04, 1], ["Johannesburg", -26.2, 28.05, 1], ["Toronto", 43.65, -79.38, 1], ["Singapore", 1.35, 103.82, 1],
+    ["Chicago", 41.88, -87.63, 2], ["Houston", 29.76, -95.37, 2], ["Vancouver", 49.28, -123.12, 2], ["San Francisco", 37.77, -122.42, 2],
+    ["Montreal", 45.5, -73.57, 2], ["Miami", 25.76, -80.19, 2], ["Bogotá", 4.71, -74.07, 2], ["Rio de Janeiro", -22.91, -43.17, 2],
+    ["Santiago", -33.45, -70.67, 2], ["Madrid", 40.42, -3.7, 2], ["Rome", 41.9, 12.5, 2], ["Berlin", 52.52, 13.4, 2],
+    ["Tehran", 35.69, 51.39, 2], ["Riyadh", 24.71, 46.68, 2], ["Dubai", 25.2, 55.27, 2], ["Karachi", 24.86, 67.01, 2],
+    ["Dhaka", 23.81, 90.41, 2], ["Kolkata", 22.57, 88.36, 2], ["Hong Kong", 22.32, 114.17, 2], ["Manila", 14.6, 120.98, 2],
+    ["Kinshasa", -4.44, 15.27, 2], ["Nairobi", -1.29, 36.82, 2], ["Cape Town", -33.92, 18.42, 2], ["Perth", -31.95, 115.86, 2],
+    ["Auckland", -36.85, 174.76, 2], ["Honolulu", 21.31, -157.86, 2], ["Reykjavík", 64.15, -21.94, 2],
+    ["Washington", 38.91, -77.04, 3], ["Ottawa", 45.42, -75.7, 3], ["Seattle", 47.61, -122.33, 3], ["Denver", 39.74, -104.99, 3],
+    ["Atlanta", 33.75, -84.39, 3], ["Anchorage", 61.22, -149.9, 3], ["Havana", 23.11, -82.37, 3], ["Caracas", 10.48, -66.9, 3],
+    ["Quito", -.18, -78.47, 3], ["La Paz", -16.49, -68.12, 3], ["Brasília", -15.79, -47.88, 3], ["Dakar", 14.72, -17.47, 3],
+    ["Casablanca", 33.57, -7.59, 3], ["Lisbon", 38.72, -9.14, 3], ["Dublin", 53.35, -6.26, 3], ["Amsterdam", 52.37, 4.9, 3],
+    ["Stockholm", 59.33, 18.07, 3], ["Warsaw", 52.23, 21.01, 3], ["Athens", 37.98, 23.73, 3], ["Kyiv", 50.45, 30.52, 3],
+    ["Addis Ababa", 9.03, 38.74, 3], ["Luanda", -8.84, 13.23, 3], ["Accra", 5.6, -.19, 3], ["Baghdad", 33.31, 44.36, 3],
+    ["Tashkent", 41.3, 69.24, 3], ["Novosibirsk", 55.01, 82.93, 3], ["Chennai", 13.08, 80.27, 3], ["Bengaluru", 12.97, 77.59, 3],
+    ["Ho Chi Minh City", 10.82, 106.63, 3], ["Kuala Lumpur", 3.14, 101.69, 3], ["Taipei", 25.03, 121.57, 3], ["Osaka", 34.69, 135.5, 3],
+    ["Vladivostok", 43.12, 131.89, 3], ["Melbourne", -37.81, 144.96, 3], ["Brisbane", -27.47, 153.03, 3], ["Antananarivo", -18.88, 47.51, 3],
+  ],
+  Moon: [
+    ["Mare Imbrium", 32.8, -15.6, 1], ["Mare Serenitatis", 28, 17.5, 1], ["Mare Tranquillitatis", 8.5, 31.4, 1], ["Mare Crisium", 17, 59.1, 1],
+    ["Mare Fecunditatis", -7.8, 51.3, 1], ["Mare Nectaris", -15.2, 35.5, 1], ["Mare Nubium", -21.3, -16.6, 1], ["Oceanus Procellarum", 18.4, -57.4, 1],
+    ["Mare Frigoris", 56, 1.4, 1], ["Mare Humorum", -24.4, -38.6, 1], ["Tycho", -43.3, -11.4, 1], ["Copernicus", 9.6, -20.1, 1],
+    ["Kepler", 8.1, -38, 2], ["Aristarchus", 23.7, -47.5, 2], ["Plato", 51.6, -9.4, 2], ["Clavius", -58.4, -14.4, 2],
+    ["Grimaldi", -5.2, -68.6, 2], ["Langrenus", -8.9, 61, 2], ["Petavius", -25.1, 60.4, 2], ["Theophilus", -11.4, 26.4, 2],
+    ["Ptolemaeus", -9.2, -1.8, 2], ["Archimedes", 29.7, -4, 2], ["Mare Vaporum", 13.3, 3.6, 2], ["Mare Orientale", -19.4, -92.8, 2],
+    ["Apollo 11", .67, 23.47, 2], ["Mare Moscoviense", 27.3, 147.9, 2], ["South Pole–Aitken basin", -53, -169, 2],
+    ["Eratosthenes", 14.5, -11.3, 3], ["Gassendi", -17.6, -40.1, 3], ["Schickard", -44.4, -54.6, 3], ["Posidonius", 31.8, 29.9, 3],
+    ["Endymion", 53.6, 56.5, 3], ["Alphonsus", -13.4, -2.8, 3], ["Arzachel", -18.2, -1.9, 3], ["Proclus", 16.1, 46.8, 3],
+    ["Sinus Iridum", 44.1, -31.5, 3], ["Montes Apenninus", 18.9, -3.7, 3], ["Rupes Recta", -22.1, -7.8, 3],
+    ["Apollo 12", -3.01, -23.42, 3], ["Apollo 14", -3.65, -17.47, 3], ["Apollo 15", 26.13, 3.63, 3], ["Apollo 16", -8.97, 15.5, 3],
+    ["Apollo 17", 20.19, 30.77, 3], ["Chang'e 3", 44.12, -19.51, 3], ["Chang'e 4", -45.44, 177.6, 3], ["Tsiolkovskiy", -20.4, 129.1, 3],
+  ],
+  Mercury: [
+    ["Caloris Planitia", 31.5, 162.7, 1],
+    ["Kuiper", -11.4, -31.5, 2], ["Debussy", -33.9, 12.5, 2], ["Hokusai", 57.8, 16.8, 2], ["Rembrandt", -32.9, 87.9, 2],
+    ["Beethoven", -20.8, -123.6, 2], ["Rachmaninoff", 27.6, 57.6, 2],
+    ["Tolstoj", -16.3, -164.7, 3], ["Raditladi", 27.3, 119.1, 3], ["Bach", -69.1, -103.4, 3],
+  ],
+  Mars: [
+    ["Olympus Mons", 18.65, -133.8, 1], ["Valles Marineris", -13.9, -59.2, 1], ["Hellas Planitia", -42.4, 70.5, 1], ["Syrtis Major", 8.4, 69.5, 1],
+    ["Tharsis", 1, -100, 1], ["North polar cap", 88, 0, 1], ["South polar cap", -87, 0, 1],
+    ["Argyre Planitia", -49.7, -43.4, 2], ["Utopia Planitia", 46.7, 117.5, 2], ["Elysium Mons", 25, 147.2, 2], ["Acidalia Planitia", 49.8, -20.3, 2],
+    ["Chryse Planitia", 28.4, -40, 2], ["Isidis Planitia", 12.9, 87, 2], ["Arabia Terra", 21, 5, 2], ["Meridiani Planum", .2, -2.5, 2],
+    ["Ascraeus Mons", 11.8, -104.5, 3], ["Pavonis Mons", 1.5, -112.8, 3], ["Arsia Mons", -8.3, -120.1, 3],
+    ["Curiosity (Gale)", -4.59, 137.44, 3], ["Perseverance (Jezero)", 18.44, 77.45, 3], ["Viking 1", 22.27, -47.95, 3], ["Viking 2", 47.64, 134.29, 3],
+    ["Pathfinder", 19.13, -33.22, 3], ["Opportunity", -1.95, -5.53, 3], ["Spirit", -14.57, 175.47, 3], ["Zhurong", 25.07, 109.93, 3], ["InSight", 4.5, 135.62, 3],
+  ],
+  Jupiter: [
+    ["Great Red Spot", -19.5, -48.2, 1],
+    ["North Equatorial Belt", 14, null, 2], ["South Equatorial Belt", -12, null, 2], ["Equatorial Zone", 2, null, 3],
+  ],
+  Saturn: [
+    ["North polar hexagon", 78, 0, 1], ["Equatorial Zone", 0, null, 2],
+  ],
+};
+
 /**
  * The body's own axes in the equator's frame (J2000) at time ms: x to its prime meridian, z to its north pole.
  * For the Earth, `gmstDeg` (if given) puts the meridian of Greenwich where the view's coastlines have it.
@@ -603,12 +673,62 @@ function projectPoint(cam, p) {
   return z <= 1e-12 * len(d) ? null : [cam.cx + cam.f * dot(d, cam.right) / z, cam.cy - cam.f * dot(d, cam.up) / z];
 }
 
+/**
+ * The named places (PLACES) on the body `name` that face the camera, as many as its size on screen allows, given as
+ * for GlobeRenderer.draw (cam, c, r, name, and opts' toWorld, ms, gmst and sun; opts.hidden(p), if given, leaves out
+ * a point p of the world that something else covers). Needs no WebGL. Returns [{ name, x, y, rank, lit, band }].
+ */
+function places(cam, c, r, name, opts = {}) {
+  const list = PLACES[name], b = BODIES[name];
+  if (!list || !b) return [];
+  const screenR = r * cam.f / Math.max(dot(sub(c, cam.pos), cam.fwd), 1e-9);
+  const minR = name === "Earth" ? EARTH_PLACE_RADIUS : PLACE_RADIUS;
+  if (screenR < minR[1]) return [];
+  const toWorld = opts.toWorld || (v => v), [X, Y, Z] = bodyAxes(name, opts.ms ?? Date.now(), opts.gmst).map(toWorld);
+  const squash = 1 - (b.flat || 0), toCam = sub(cam.pos, c);
+  const midLon = Math.atan2(dot(toCam, Y), dot(toCam, X)) / D2R;  // where a band is named: facing the camera
+  const out = [];
+  for (const [label, lat, lon0, rank] of list) {
+    if (screenR < minR[rank]) continue;
+    const lon = lon0 ?? midLon, cl = Math.cos(lat * D2R);
+    const n = add(add(mul(X, cl * Math.cos(lon * D2R)), mul(Y, cl * Math.sin(lon * D2R))), mul(Z, Math.sin(lat * D2R)));
+    const p = add(c, mul(add(add(mul(X, dot(n, X)), mul(Y, dot(n, Y))), mul(Z, dot(n, Z) * squash)), r));
+    // Facing the camera, and not so near the limb that the names would pile up there.
+    if (dot(n, unit(sub(cam.pos, p))) < .15 || (opts.hidden && opts.hidden(p))) continue;
+    const q = projectPoint(cam, p);
+    if (!q) continue;
+    out.push({ name: label, x: q[0], y: q[1], rank, lit: !opts.sun || dot(n, opts.sun) > 0, band: lon0 == null });
+  }
+  return out;
+}
+
+/**
+ * Marks the named places on a globe just drawn (arguments as for places()): a dot on ctx for each, and its name pushed
+ * onto `labels` in the views' form ({ text, x, y, offset, color, size, priority }). Cities in gold, other places in
+ * pale blue; those on the night side dimmed, save the Earth's cities, lit up there.
+ */
+function markPlaces(ctx, cam, c, r, name, opts, labels) {
+  const city = name === "Earth";
+  for (const p of places(cam, c, r, name, opts)) {
+    const a = p.lit || city ? 1 : .5, rgb = city ? "255,212,120" : "160,215,255";
+    if (!p.band) {
+      ctx.beginPath(); ctx.arc(p.x, p.y, p.rank === 1 ? 2.6 : 2, 0, Math.PI * 2);
+      ctx.fillStyle = `rgba(${rgb},${.95 * a})`; ctx.fill();
+      ctx.strokeStyle = `rgba(0,0,0,${.6 * a})`; ctx.lineWidth = 1; ctx.stroke();
+    }
+    labels.push({ text: p.name, x: p.x, y: p.y, offset: p.band ? 0 : 5, color: `rgba(${rgb},${a})`,
+      size: p.rank === 1 ? 11.5 : 10.5, priority: 14 - p.rank * 3 }); // under the bodies' own names
+  }
+}
+
 let renderer = null;
 const Globes = {
   /** Where the maps are: the page's assets/textures/. */
   base: "assets/textures/",
   bodies: BODIES,
   bodyAxes,
+  places,
+  markPlaces,
   renderer() {
     if (renderer === null) {
       try { renderer = new GlobeRenderer(); } catch (e) { console.warn("Globes:", e); renderer = false; }
