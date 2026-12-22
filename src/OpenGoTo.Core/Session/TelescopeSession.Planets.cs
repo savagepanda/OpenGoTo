@@ -662,6 +662,10 @@ public partial class TelescopeSession
         {
             await aux.MoveByAsync(upDeg, rightDeg, Timeout(10));
         }
+        catch (MotionOvertakenException ex)
+        {
+            return new(false, ex.Message);
+        }
         catch (InvalidOperationException ex)
         {
             return new(false, ex.Message);

@@ -100,6 +100,10 @@ public partial class TelescopeSession
             string skyline = SkylineNote(hz);
             return new(true, skyline.Length > 0 ? $"Slewing to {obj.Name}. It is {skyline}." : $"Slewing to {obj.Name}...");
         }
+        catch (MotionOvertakenException ex)
+        {
+            return new(false, ex.Message);
+        }
         catch (InvalidOperationException ex)
         {
             AddLog(ex.Message, isError: true);
@@ -183,6 +187,10 @@ public partial class TelescopeSession
             AddLog($"{who}: slewing to {what} (alt {apparent.AltDeg:0.0}°, az {apparent.AzDeg:0.0}°).");
             return new(true, (track ? "Slewing there, and again each time you point somewhere new. " : "Slewing there. ") +
                 "The telescope then tracks the stars, so something on the ground slowly drifts away: turn tracking off on the Scope tab to stay on it.");
+        }
+        catch (MotionOvertakenException ex)
+        {
+            return new(false, ex.Message);
         }
         catch (InvalidOperationException ex)
         {

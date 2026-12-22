@@ -92,6 +92,12 @@ public sealed record MountBattery(double Volts, BatteryLevel Level, bool Chargin
 }
 
 /// <summary>
+/// A GoTo or follow was given up before the telescope set off, because Stop or a newer command came while
+/// it was getting ready. Nothing went wrong: the newer command has the telescope.
+/// </summary>
+public sealed class MotionOvertakenException(string message) : OperationCanceledException(message);
+
+/// <summary>
 /// A telescope mount. Coordinates passed in and out are apparent coordinates referred to the
 /// equinox of date ("JNow"), which is what the Celestron hand controller uses.
 /// </summary>
@@ -123,8 +129,11 @@ public interface IMount : IAsyncDisposable
 
     Task SetTrackingAsync(bool enabled, CancellationToken ct);
 
-    /// <summary>Removes alignment / sync points kept by this app (no effect on hand-controller alignment).</summary>
-    void ClearAlignment();
+    /// <summary>
+    /// Removes alignment / sync points kept by this app and stops the telescope, which no longer knows where it
+    /// points (no effect on hand-controller alignment, or the motion of a mount that keeps its own).
+    /// </summary>
+    Task ClearAlignmentAsync(CancellationToken ct);
 
     /// <summary>Why this connection can't follow satellites and aircraft, or null if it can.</summary>
     string? FollowUnsupportedReason =>

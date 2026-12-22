@@ -130,7 +130,7 @@ public sealed class NexStarMount : IMount
         await CommandAsync([(byte)'T', mode], ReplyKind.UntilHash, ct).ConfigureAwait(false);
     }
 
-    public void ClearAlignment() { /* alignment lives in the hand controller */ }
+    public Task ClearAlignmentAsync(CancellationToken ct) => Task.CompletedTask; // alignment lives in the hand controller
 
     // --- protocol helpers -------------------------------------------------------------
 

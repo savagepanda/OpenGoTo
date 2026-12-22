@@ -48,6 +48,9 @@ public sealed class AuxMount : IMount
     // stop comes in can tell it was overtaken and doesn't set the motor going after the stop.
     private readonly Lock _moveSync = new();
     private readonly int[] _moveGeneration = new int[2];
+    // The same for the telescope as a whole: every GoTo, follow, arrow start, Stop and cleared alignment
+    // takes a number, and a GoTo or follow still getting ready gives up when a newer one has been taken.
+    private int _motionTicket;
     private volatile AnglesReading? _lastAngles;
     private ByteInbox? _inbox;
     private Task? _trackingLoop;
@@ -193,13 +196,36 @@ public sealed class AuxMount : IMount
         if (GotoAltitudeLimits.Problem(hz.AltDeg, MinGotoAltitudeDeg, MaxGotoAltitudeDeg) is { } problem)
             throw new InvalidOperationException($"Target is {problem} (altitude {hz.AltDeg:0.0}°).");
 
+        await StartSlewAsync(TakeMotionTicket(), token => RunGotoAsync(target, token), ct).ConfigureAwait(false);
+    }
+
+    /// <summary>Stops whatever the telescope is doing and sets a slew going in the background, unless a command newer than <paramref name="ticket"/> has come.</summary>
+    private async Task StartSlewAsync(int ticket, Func<CancellationToken, Task> run, CancellationToken ct)
+    {
         await StopFollowingAsync().ConfigureAwait(false);
         await StopGotoAsync().ConfigureAwait(false);
-        await StopMotionAsync(ct).ConfigureAwait(false);
-        _track = null;
-        _gotoCts = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);
-        var token = _gotoCts.Token;
-        _gotoTask = Task.Run(() => RunGotoAsync(target, token), CancellationToken.None);
+        await StopMotionAsync(ct, ticket).ConfigureAwait(false);
+        lock (_moveSync)
+        {
+            // Looked at and started in one step: a Stop either got its number first, or finds this slew to cancel.
+            ThrowIfOvertaken(ticket);
+            _track = null;
+            _gotoCts = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);
+            var token = _gotoCts.Token;
+            _gotoTask = Task.Run(() => run(token), CancellationToken.None);
+        }
+    }
+
+    private int TakeMotionTicket()
+    {
+        lock (_moveSync) return ++_motionTicket;
+    }
+
+    /// <summary>Throws if a newer command has taken over since <paramref name="ticket"/>. Call with <see cref="_moveSync"/> held.</summary>
+    private void ThrowIfOvertaken(int ticket)
+    {
+        if (_motionTicket != ticket)
+            throw new MotionOvertakenException("Cancelled before the telescope set off: Stop or another command came first.");
     }
 
     private async Task RunGotoAsync(EquatorialCoordinates target, CancellationToken ct)
@@ -239,6 +265,7 @@ public sealed class AuxMount : IMount
     /// </summary>
     public async Task MoveByAsync(double upDeg, double rightDeg, CancellationToken ct)
     {
+        int ticket = TakeMotionTicket();
         var (motorAz, motorAlt) = await GetMotorAnglesAsync(ct).ConfigureAwait(false);
         double alt = motorAlt + upDeg;
         if (upDeg > 0 && alt > MaxGotoAltitudeDeg)
@@ -248,13 +275,7 @@ public sealed class AuxMount : IMount
         double cosAlt = Math.Max(Math.Cos(motorAlt * Math.PI / 180), 0.05);
         double az = motorAz + Alignment.AzimuthSign * rightDeg / cosAlt;
 
-        await StopFollowingAsync().ConfigureAwait(false);
-        await StopGotoAsync().ConfigureAwait(false);
-        await StopMotionAsync(ct).ConfigureAwait(false);
-        _track = null;
-        _gotoCts = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);
-        var token = _gotoCts.Token;
-        _gotoTask = Task.Run(() => RunMoveAsync(DegreesToSteps(az), DegreesToSteps(alt), token), CancellationToken.None);
+        await StartSlewAsync(ticket, token => RunMoveAsync(DegreesToSteps(az), DegreesToSteps(alt), token), ct).ConfigureAwait(false);
     }
 
     private async Task RunMoveAsync(int azSteps, int altSteps, CancellationToken ct)
@@ -404,6 +425,11 @@ public sealed class AuxMount : IMount
                 return;
             }
         }
+        lock (_moveSync)
+        {
+            if (_moveGeneration[a] != generation) return;
+            _motionTicket++; // a GoTo still getting ready gives up
+        }
         await StopGotoAsync().ConfigureAwait(false);
         lock (_moveSync)
         {
@@ -420,6 +446,7 @@ public sealed class AuxMount : IMount
 
     public async Task AbortAsync(CancellationToken ct)
     {
+        TakeMotionTicket();
         await StopFollowingAsync().ConfigureAwait(false);
         await StopGotoAsync().ConfigureAwait(false);
         await StopMotionAsync(ct).ConfigureAwait(false);
@@ -459,11 +486,18 @@ public sealed class AuxMount : IMount
         await GotoStepsAsync(AuxCommand.GotoSlow, azSteps, altSteps, ct).ConfigureAwait(false);
     }
 
-    public void ClearAlignment()
+    /// <summary>
+    /// Forgets the alignment and stops the telescope: without a model it can't tell where it points, so it
+    /// can't track, finish a GoTo or keep to the altitude limits. The alignment is gone even if stopping fails.
+    /// </summary>
+    public async Task ClearAlignmentAsync(CancellationToken ct)
     {
-        _ = StopFollowingAsync();
+        TakeMotionTicket();
+        await StopFollowingAsync().ConfigureAwait(false);
+        await StopGotoAsync().ConfigureAwait(false);
         Alignment.Clear();
         _track = null;
+        await StopMotionAsync(ct).ConfigureAwait(false);
     }
 
     // --- following satellites and aircraft -------------------------------------------------------
@@ -476,11 +510,16 @@ public sealed class AuxMount : IMount
     {
         if (!Alignment.IsAligned)
             throw new InvalidOperationException("Align on a star before following anything (the telescope needs to know where it points).");
+        int ticket = TakeMotionTicket();
         await StopFollowingAsync().ConfigureAwait(false);
         var follower = new TargetFollower(new FollowDrive(this), target, limits, _clock, _lifetime.Token);
         follower.Log += (_, msg) => Log?.Invoke(this, msg);
-        _follower = follower;
-        follower.Start();
+        lock (_moveSync)
+        {
+            ThrowIfOvertaken(ticket);
+            _follower = follower;
+            follower.Start();
+        }
     }
 
     public async Task StopFollowingAsync()
@@ -547,39 +586,58 @@ public sealed class AuxMount : IMount
         if (!Alignment.IsAligned) { _track = null; return; }
         var status = await GetStatusAsync(ct).ConfigureAwait(false);
         _lastGuideRate[0] = _lastGuideRate[1] = int.MinValue;
-        _track = new TrackTarget(status.Position);
+        _track = Alignment.IsAligned ? new TrackTarget(status.Position) : null; // (cleared while reading)
     }
 
+    /// <summary>Cancels a GoTo and waits until it has let go of the motors. Several callers may do so at once.</summary>
     private async Task StopGotoAsync()
     {
-        if (_gotoCts is null) return;
-        await _gotoCts.CancelAsync().ConfigureAwait(false);
-        try { await _gotoTask.ConfigureAwait(false); } catch (Exception) { }
-        _gotoCts.Dispose();
-        _gotoCts = null;
-    }
-
-    private async Task StopMotionAsync(CancellationToken ct)
-    {
-        // An arrow move still on its way gives up rather than starting the motor again afterwards.
+        CancellationTokenSource? cts;
+        Task task;
+        lock (_moveSync) (cts, task) = (_gotoCts, _gotoTask);
+        if (cts is null) return;
+        try { await cts.CancelAsync().ConfigureAwait(false); }
+        catch (ObjectDisposedException) { } // another caller has just finished stopping it
+        try { await task.ConfigureAwait(false); } catch (Exception) { }
         lock (_moveSync)
         {
-            _moveGeneration[0]++;
-            _moveGeneration[1]++;
+            if (!ReferenceEquals(_gotoCts, cts)) return; // another caller tidied up, or a new GoTo has begun
+            _gotoCts = null;
+        }
+        cts.Dispose();
+    }
+
+    /// <summary>
+    /// Stops both motors. With <paramref name="ticket"/> (a GoTo making ready), only if no newer command has
+    /// taken over: it throws then, and leaves the motors to that one.
+    /// </summary>
+    private async Task StopMotionAsync(CancellationToken ct, int? ticket = null)
+    {
+        // An arrow move still on its way gives up rather than starting the motor again afterwards.
+        int[] generation;
+        lock (_moveSync)
+        {
+            if (ticket is { } t) ThrowIfOvertaken(t);
+            generation = [++_moveGeneration[0], ++_moveGeneration[1]];
         }
         foreach (byte device in new[] { AuxDevice.AzmMotor, AuxDevice.AltMotor })
         {
             await RequestAsync(device, AuxCommand.MovePos, [0], ct, urgent: true).ConfigureAwait(false);
             await SetGuideRateAsync(device, 0, ct, urgent: true).ConfigureAwait(false);
         }
-        _axisRates[0] = _axisRates[1] = 0;
+        lock (_moveSync)
+        {
+            // An arrow pressed meanwhile owns its axis: marked as still, tracking and the limits would forget it is moving.
+            for (int a = 0; a < 2; a++)
+                if (_moveGeneration[a] == generation[a]) _axisRates[a] = 0;
+        }
     }
 
     // --- tracking -------------------------------------------------------------------------
 
     private sealed record TrackTarget(EquatorialCoordinates Coordinates);
 
-    private bool ShouldTrack => _trackingEnabled && !_following && !IsGotoInProgress && _axisRates[0] == 0 && _axisRates[1] == 0;
+    private bool ShouldTrack => _trackingEnabled && Alignment.IsAligned && !_following && !IsGotoInProgress && _axisRates[0] == 0 && _axisRates[1] == 0;
 
     private async Task TrackingLoopAsync(CancellationToken ct)
     {
@@ -627,20 +685,33 @@ public sealed class AuxMount : IMount
         if (!ShouldTrack) return; // a slew started while we were reading the motors
         double azRate = AstroMath.Normalize180(wantAz - curAz) * 3600 / TrackingLeadSeconds;
         double altRate = AstroMath.Normalize180(wantAlt - curAlt) * 3600 / TrackingLeadSeconds;
-        await SetGuideRateAsync(AuxDevice.AzmMotor, azRate, ct).ConfigureAwait(false);
-        await SetGuideRateAsync(AuxDevice.AltMotor, altRate, ct).ConfigureAwait(false);
+        // Checked again once the connection is ours: a rate must not follow the zero sent by whatever ended this tracking.
+        bool StillTracking() => ShouldTrack && ReferenceEquals(_track, track);
+        await SetGuideRateAsync(AuxDevice.AzmMotor, azRate, ct, onlyIf: StillTracking).ConfigureAwait(false);
+        await SetGuideRateAsync(AuxDevice.AltMotor, altRate, ct, onlyIf: StillTracking).ConfigureAwait(false);
     }
 
     /// <summary>Guide rates are 24-bit magnitudes in units of 1/1024 arcsec per second; the command gives the sign.</summary>
-    private async Task SetGuideRateAsync(byte device, double arcsecPerSec, CancellationToken ct, bool urgent = false)
+    private async Task SetGuideRateAsync(byte device, double arcsecPerSec, CancellationToken ct, bool urgent = false, Func<bool>? onlyIf = null)
     {
         arcsecPerSec = Math.Clamp(arcsecPerSec, -MaxTrackRateArcsecPerSec, MaxTrackRateArcsecPerSec);
         int value = (int)Math.Round(arcsecPerSec * 1024);
         int index = device == AuxDevice.AzmMotor ? 0 : 1;
-        if (value == _lastGuideRate[index]) return;
         byte cmd = value < 0 ? AuxCommand.SetNegGuideRate : AuxCommand.SetPosGuideRate;
-        await RequestAsync(device, cmd, AuxPacket.Int24(Math.Min(Math.Abs(value), 0xFFFFF0)), ct, urgent).ConfigureAwait(false);
-        _lastGuideRate[index] = value;
+        // Compared, sent and noted while the connection is ours, so it can't be compared with a rate about to change.
+        await _requestGate.WaitAsync(urgent, ct).ConfigureAwait(false);
+        try
+        {
+            if (value == _lastGuideRate[index] || (onlyIf is not null && !onlyIf())) return;
+            // Unknown until the reply: the motor may have taken a rate whose reply was lost, and the next one must be sent.
+            _lastGuideRate[index] = int.MinValue;
+            await ExchangeAsync(device, cmd, AuxPacket.Int24(Math.Min(Math.Abs(value), 0xFFFFF0)), ct).ConfigureAwait(false);
+            _lastGuideRate[index] = value;
+        }
+        finally
+        {
+            _requestGate.Release();
+        }
     }
 
     // --- altitude limits for the arrow buttons and following -------------------------------
@@ -866,28 +937,34 @@ public sealed class AuxMount : IMount
         try
         {
             if (onlyIf is not null && !onlyIf()) return null;
-            for (int attempt = 1; ; attempt++)
-            {
-                var tcs = new TaskCompletionSource<AuxPacket>(TaskCreationOptions.RunContinuationsAsynchronously);
-                _pending[(device, command)] = tcs;
-                await _transport.WriteAsync(new AuxPacket(AuxDevice.App, device, command, data).Encode(), ct).ConfigureAwait(false);
-                try
-                {
-                    return await tcs.Task.WaitAsync(timeout ?? ReplyTimeout, ct).ConfigureAwait(false);
-                }
-                catch (TimeoutException) when (attempt < attempts)
-                {
-                    // retry
-                }
-                finally
-                {
-                    _pending.TryRemove(new KeyValuePair<(byte, byte), TaskCompletionSource<AuxPacket>>((device, command), tcs));
-                }
-            }
+            return await ExchangeAsync(device, command, data, ct, attempts, timeout).ConfigureAwait(false);
         }
         finally
         {
             _requestGate.Release();
+        }
+    }
+
+    /// <summary>Sends a request and waits for its reply, asking again if none comes. The caller holds <see cref="_requestGate"/>.</summary>
+    private async Task<AuxPacket> ExchangeAsync(byte device, byte command, byte[] data, CancellationToken ct, int attempts = 3, TimeSpan? timeout = null)
+    {
+        for (int attempt = 1; ; attempt++)
+        {
+            var tcs = new TaskCompletionSource<AuxPacket>(TaskCreationOptions.RunContinuationsAsynchronously);
+            _pending[(device, command)] = tcs;
+            await _transport.WriteAsync(new AuxPacket(AuxDevice.App, device, command, data).Encode(), ct).ConfigureAwait(false);
+            try
+            {
+                return await tcs.Task.WaitAsync(timeout ?? ReplyTimeout, ct).ConfigureAwait(false);
+            }
+            catch (TimeoutException) when (attempt < attempts)
+            {
+                // retry
+            }
+            finally
+            {
+                _pending.TryRemove(new KeyValuePair<(byte, byte), TaskCompletionSource<AuxPacket>>((device, command), tcs));
+            }
         }
     }
 
@@ -896,6 +973,7 @@ public sealed class AuxMount : IMount
         if (IsConnected)
         {
             // Leave the motors stopped rather than running at the last tracking rate.
+            TakeMotionTicket();
             await StopFollowingAsync().ConfigureAwait(false);
             await StopGotoAsync().ConfigureAwait(false);
             _track = null;

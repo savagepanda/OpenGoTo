@@ -18,6 +18,10 @@ public partial class TelescopeSession
     private double _gotoMin, _gotoMax;
     private bool _sunProtection = true;
     private bool _nearSun;
+    /// <summary>The farthest the telescope has been from the Sun since it last stood still or was stopped (degrees).</summary>
+    private double _sunSeparation = double.MaxValue;
+    private bool _askingAboutFilter;
+    private bool _sunUnknownLogged;
 
     /// <summary>The saved GoTo limits, or the defaults if they are unusable.</summary>
     private static (double Min, double Max) UsableGotoLimits(double min, double max) =>
@@ -63,6 +67,7 @@ public partial class TelescopeSession
     private void ResetSafetyForConnection()
     {
         _nearSun = false;
+        _sunUnknownLogged = false;
         if (!_sunProtection)
         {
             _sunProtection = true;
@@ -122,6 +127,7 @@ public partial class TelescopeSession
             if (value)
             {
                 _sunProtection = true;
+                _nearSun = false; // already near it: warn again
                 OnPropertyChanged();
                 AddLog("Sun protection is on.");
                 return;
@@ -164,18 +170,34 @@ public partial class TelescopeSession
 
     /// <summary>
     /// Called with every status: when the telescope comes within <see cref="SunAvoidDeg"/> of the Sun,
-    /// stops it if it is moving (a slew passing the Sun, the arrow buttons, following) and warns.
+    /// stops it if it is moving (a slew passing the Sun, the arrow buttons, following) and warns. Inside
+    /// that, it may only move away: getting closer stops it again, every time.
     /// </summary>
     private async Task WatchSunAsync(MountStatus status)
     {
         var sun = new SolarSystemObject(SolarSystemBody.Sun).GetHorizontal(DateTime.UtcNow, Site);
+        if (!status.IsAligned)
+        {
+            // Not knowing where it points, it can neither keep away from the Sun nor warn of it.
+            _nearSun = false;
+            if (SunProtection && sun.AltDeg > -1 && !_sunUnknownLogged)
+            {
+                _sunUnknownLogged = true;
+                AddLog("The Sun is up, and Sun protection can't work until the telescope is aligned. Keep it well away from the Sun.", isError: true);
+            }
+            return;
+        }
         double sep = status.Horizontal.SeparationTo(sun);
         bool near = sun.AltDeg > -1 && sep < SunAvoidDeg;
         bool entered = near && !_nearSun;
         _nearSun = near;
-        if (!entered || !SunProtection) return;
-
         bool moving = status.IsSlewing || _mount?.Follower is { IsRunning: true };
+        if (entered || !moving) _sunSeparation = sep;
+        _sunSeparation = Math.Max(_sunSeparation, sep);
+        bool closing = near && moving && sep < _sunSeparation - SunClosingDeg;
+        if (!(entered || closing) || !SunProtection) return;
+        _sunSeparation = sep; // if the stop fails, coming closer still stops it again
+
         string text;
         if (moving)
         {
@@ -191,7 +213,46 @@ public partial class TelescopeSession
         _ = AskAboutSolarFilterAsync(text);
     }
 
+    /// <summary>How much closer to the Sun (degrees) counts as moving towards it.</summary>
+    private const double SunClosingDeg = 0.1;
+
+    /// <summary>
+    /// Why an arrow move must not start because it would bring the telescope, already within
+    /// <see cref="SunAvoidDeg"/> of the Sun, closer to it; null if it may. (Not for a mount on RA/Dec axes,
+    /// whose arrows don't move in altitude and azimuth: <see cref="WatchSunAsync"/> stops that one.)
+    /// </summary>
+    private string? SunMoveProblem(MountAxis axis, int direction)
+    {
+        if (!SunProtection || IsEquatorial || _lastStatus is not { IsAligned: true } status) return null;
+        var sun = new SolarSystemObject(SolarSystemBody.Sun).GetHorizontal(DateTime.UtcNow, Site);
+        var here = status.Horizontal;
+        double now = here.SeparationTo(sun);
+        if (sun.AltDeg <= -1 || now >= SunAvoidDeg) return null;
+        const double step = 0.5;
+        var to = axis == MountAxis.Azimuth
+            ? here with { AzDeg = AstroMath.Normalize360(here.AzDeg + direction * step) }
+            : here with { AltDeg = here.AltDeg + direction * step };
+        return to.SeparationTo(sun) < now
+            ? $"Not moving: the telescope is {now:0}° from the Sun, and that way is closer. Move it the other way, " +
+              "or turn Sun protection off under Safety in Settings if a solar filter is fitted."
+            : null;
+    }
+
     private async Task AskAboutSolarFilterAsync(string text)
+    {
+        if (_askingAboutFilter) return; // the question is still up
+        _askingAboutFilter = true;
+        try
+        {
+            await AskOnceAboutSolarFilterAsync(text);
+        }
+        finally
+        {
+            _askingAboutFilter = false;
+        }
+    }
+
+    private async Task AskOnceAboutSolarFilterAsync(string text)
     {
         bool fitted = await _prompt.ConfirmAsync("Near the Sun",
             text + "\n\nNever look at the Sun through the telescope or finder without a certified full-aperture solar filter: " +

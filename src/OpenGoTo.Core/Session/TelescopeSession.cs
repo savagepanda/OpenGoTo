@@ -599,6 +599,11 @@ public partial class TelescopeSession : ObservableObject
         bool reverse = axis == MountAxis.Azimuth ? ReverseAzimuthButtons : ReverseAltitudeButtons;
         if (NudgeFollower(axis, direction * (reverse ? -1 : 1))) return;
         int rate = direction * SlewRate * (reverse ? -1 : 1);
+        if (SunMoveProblem(axis, Math.Sign(rate)) is { } problem)
+        {
+            AddLog(problem, isError: true);
+            return;
+        }
         await RunMountActionAsync(m => m.MoveAxisAsync(axis, rate, Timeout(5)), null);
         _ = PollFastWhileMovingAsync();
     }
@@ -852,6 +857,10 @@ public partial class TelescopeSession : ObservableObject
             await action(mount);
             if (successMessage is not null) AddLog(successMessage);
         }
+        catch (MotionOvertakenException ex)
+        {
+            AddLog(ex.Message); // as asked: no error
+        }
         catch (InvalidOperationException ex)
         {
             AddLog(ex.Message, isError: true);
@@ -1071,10 +1080,12 @@ public partial class TelescopeSession : ObservableObject
     }
 
     [RelayCommand]
-    private void ClearAlignment()
+    private async Task ClearAlignmentAsync()
     {
-        if (_mount is null) return;
-        _mount.ClearAlignment();
+        if (_mount is not { } mount) return;
+        if (mount is AuxMount) _movingAxes.Clear(); // it stops the telescope
+        await StopReliablyAsync(m => m.ClearAlignmentAsync(Timeout(5)), null);
+        if (!ReferenceEquals(_mount, mount)) return; // disconnected meanwhile
         _phoneSyncs.Clear();
         RefreshSyncPoints();
         AddLog(_mount is AuxMount ? "Alignment cleared."

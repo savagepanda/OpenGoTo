@@ -244,7 +244,7 @@ public sealed class AscomMount : IMount
         return true;
     }, ct);
 
-    public void ClearAlignment() { /* the mount or its driver keeps the alignment */ }
+    public Task ClearAlignmentAsync(CancellationToken ct) => Task.CompletedTask; // the mount or its driver keeps the alignment
 
     public async ValueTask DisposeAsync()
     {

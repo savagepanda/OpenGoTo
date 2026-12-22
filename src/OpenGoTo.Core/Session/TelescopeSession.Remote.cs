@@ -163,11 +163,11 @@ public partial class TelescopeSession
             AlignmentStars.Select(ToPhoneRow).ToList(), HorizonStatus, HasHorizon);
     }
 
-    internal PhoneResult PhoneClearAlignment()
+    internal async Task<PhoneResult> PhoneClearAlignmentAsync()
     {
         if (_mount is null) return NotConnected;
         bool aux = _mount is AuxMount;
-        ClearAlignment();
+        await ClearAlignmentAsync();
         return new(aux, LastMessage);
     }
 
