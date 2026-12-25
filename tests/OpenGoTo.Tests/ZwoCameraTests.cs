@@ -295,8 +295,13 @@ public class ZwoDeepSkyTests
         Assert.Equal(1, api.Stops);
 
         api.ExposureFails = false;
-        using var cts = new CancellationTokenSource(200);
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => camera.ExposeAsync(30, 100, 1, cts.Token));
+        // Cancel once the camera is exposing: any sooner (a busy computer) and there would be nothing to stop.
+        using var cts = new CancellationTokenSource();
+        var exposing = camera.ExposeAsync(30, 100, 1, cts.Token);
+        for (int i = 0; i < 2000 && Volatile.Read(ref api.Exposures) < 2; i++) await Task.Delay(10);
+        Assert.Equal(2, api.Exposures);
+        cts.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => exposing);
         Assert.Equal(2, api.Stops);
     }
 
