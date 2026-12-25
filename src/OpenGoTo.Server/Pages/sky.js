@@ -2,7 +2,7 @@
 // The browser's Sky view: you stand in a field behind the
 // telescope and look at the sky. Three layers:
 //   back  (2D canvas) - the sky: stars, planets, Moon, deep-sky objects, grids, constellations, clouds, skyline;
-//   gl    (WebGL)     - the ground and a model of the telescope, turned to where the mount points, with its beam
+//   gl    (WebGL)     - the grass and a model of the telescope, turned to where the mount points, with its beam: scene.js
 //                       (and, at a star party, the other telescopes that share their activity, beside it);
 //   front (2D canvas) - rain, snow and fog, then labels and the read-outs.
 // The sky layers use the same pinhole camera as the 3D scene, so they line up exactly.
@@ -15,6 +15,7 @@ const sinD = d => Math.sin(d * D2R), cosD = d => Math.cos(d * D2R), tanD = d => 
 const norm360 = a => ((a % 360) + 360) % 360;
 const norm180 = a => { a = norm360(a); return a > 180 ? a - 360 : a; };
 const clamp = (x, lo, hi) => Math.max(lo, Math.min(hi, x));
+const { Scene, PIVOT } = window.FieldScene; // scene.js
 
 // --- vectors ------------------------------------------------------------------------------------------
 const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
@@ -263,223 +264,6 @@ function driftAt(f, ms) {
   return { e: a.driftE + (b.driftE - a.driftE) * t, n: a.driftN + (b.driftN - a.driftN) * t };
 }
 
-// --- 3D scene (as TelescopeModel and MeshBuilder) -----------------------------------------------------
-const PIVOT_Y = 1.45, PIVOT = [0, PIVOT_Y, 0];
-class Mesh {
-  constructor() { this.p = []; this.n = []; this.v = []; this.i = []; }
-  vertex(p, n, v = 0) { this.p.push(...p); this.n.push(...n); this.v.push(v); return this.p.length / 3 - 1; }
-  tri(a, b, c) { this.i.push(a, b, c); }
-  static perp(axis) {
-    axis = unit(axis);
-    const r = Math.abs(axis[1]) < .9 ? [0, 1, 0] : [1, 0, 0], u = unit(cross(axis, r));
-    return [u, unit(cross(axis, u))];
-  }
-  cone(p0, p1, r0, r1, seg = 32, caps = true) {
-    const axis = sub(p1, p0), [u, v] = Mesh.perp(axis), start = this.p.length / 3;
-    for (let i = 0; i <= seg; i++) {
-      const t = 2 * Math.PI * i / seg, d = add(mul(u, Math.cos(t)), mul(v, Math.sin(t)));
-      this.vertex(add(p0, mul(d, r0)), d, 0); this.vertex(add(p1, mul(d, r1)), d, 1);
-    }
-    for (let i = 0; i < seg; i++) { const b0 = start + 2 * i; this.tri(b0, b0 + 2, b0 + 1); this.tri(b0 + 2, b0 + 3, b0 + 1); }
-    if (caps) { if (r0 > 0) this.disc(p0, mul(unit(axis), -1), r0, seg); if (r1 > 0) this.disc(p1, unit(axis), r1, seg); }
-    return this;
-  }
-  cylinder(p0, p1, r, seg = 32, caps = true) { return this.cone(p0, p1, r, r, seg, caps); }
-  disc(c, normal, r, seg = 32) {
-    const [u, v] = Mesh.perp(normal), nn = unit(normal), ci = this.vertex(c, nn), first = this.p.length / 3;
-    for (let i = 0; i <= seg; i++) { const t = 2 * Math.PI * i / seg; this.vertex(add(c, mul(add(mul(u, Math.cos(t)), mul(v, Math.sin(t))), r)), nn); }
-    for (let i = 0; i < seg; i++) this.tri(ci, first + i, first + i + 1);
-    return this;
-  }
-  box(min, max) {
-    const P = (x, y, z) => [x ? max[0] : min[0], y ? max[1] : min[1], z ? max[2] : min[2]];
-    const face = (n, a, b, c, d) => { const i0 = this.vertex(a, n), i1 = this.vertex(b, n), i2 = this.vertex(c, n), i3 = this.vertex(d, n); this.tri(i0, i1, i2); this.tri(i0, i2, i3); };
-    face([-1, 0, 0], P(0, 0, 0), P(0, 1, 0), P(0, 1, 1), P(0, 0, 1)); face([1, 0, 0], P(1, 0, 0), P(1, 1, 0), P(1, 1, 1), P(1, 0, 1));
-    face([0, -1, 0], P(0, 0, 0), P(1, 0, 0), P(1, 0, 1), P(0, 0, 1)); face([0, 1, 0], P(0, 1, 0), P(1, 1, 0), P(1, 1, 1), P(0, 1, 1));
-    face([0, 0, -1], P(0, 0, 0), P(1, 0, 0), P(1, 1, 0), P(0, 1, 0)); face([0, 0, 1], P(0, 0, 1), P(1, 0, 1), P(1, 1, 1), P(0, 1, 1));
-    return this;
-  }
-  /** A thin tube along points on a sphere around centre (rings on the ground). */
-  ring(points, centre, r, seg = 6) {
-    const start = this.p.length / 3;
-    points.forEach((pt, i) => {
-      const tangent = unit(sub(points[Math.min(i + 1, points.length - 1)], points[Math.max(i - 1, 0)])), radial = unit(sub(pt, centre)), bin = cross(tangent, radial);
-      for (let s = 0; s < seg; s++) { const t = 2 * Math.PI * s / seg, d = add(mul(radial, Math.cos(t)), mul(bin, Math.sin(t))); this.vertex(add(pt, mul(d, r)), d); }
-    });
-    for (let i = 0; i < points.length - 1; i++) for (let s = 0; s < seg; s++) {
-      const a = start + i * seg + s, b = start + i * seg + (s + 1) % seg; this.tri(a, b, a + seg); this.tri(b, b + seg, a + seg);
-    }
-    return this;
-  }
-}
-
-const VERT = `attribute vec3 aPos; attribute vec3 aNrm; attribute float aV;
-uniform mat4 uModel, uViewProj; varying vec3 vN, vW; varying float vV;
-void main() { vec4 w = uModel * vec4(aPos, 1.0); vW = w.xyz; vN = mat3(uModel) * aNrm; vV = aV; gl_Position = uViewProj * w; }`;
-const FRAG = `precision mediump float;
-uniform vec3 uColor, uCam; uniform int uMode; uniform float uSpecPower, uSpec; varying vec3 vN, vW; varying float vV;
-vec3 dirLight(vec3 n, vec3 v, vec3 dir, vec3 col) {
-  vec3 l = normalize(-dir); float d = max(dot(n, l), 0.0); vec3 c = col * d * uColor;
-  if (uSpecPower > 0.0 && d > 0.0) c += col * uSpec * pow(max(dot(n, normalize(l + v)), 0.0), uSpecPower);
-  return c;
-}
-void main() {
-  if (uMode == 1) { gl_FragColor = vec4(uColor, 1.0); return; }
-  if (uMode == 2) { // the beam: bright at the telescope, fading with distance (added to what is behind)
-    float k = vV < 0.1 ? mix(0.45, 0.18, vV / 0.1) : mix(0.18, 0.0, (vV - 0.1) / 0.9);
-    gl_FragColor = vec4(uColor * k, 1.0); return;
-  }
-  vec3 v = normalize(uCam - vW), n = normalize(vN); if (dot(n, v) < 0.0) n = -n;
-  vec3 c = vec3(70.0, 76.0, 92.0) / 255.0 * uColor;
-  c += dirLight(n, v, vec3(-0.45, -1.0, -0.55), vec3(215.0, 218.0, 230.0) / 255.0);
-  c += dirLight(n, v, vec3(0.7, -0.25, 0.6), vec3(80.0, 90.0, 115.0) / 255.0);
-  gl_FragColor = vec4(min(c, 1.0), 1.0);
-}`;
-
-const M4 = {
-  mul(a, b) { const o = new Float32Array(16); for (let c = 0; c < 4; c++) for (let r = 0; r < 4; r++) { let s = 0; for (let k = 0; k < 4; k++) s += a[k * 4 + r] * b[c * 4 + k]; o[c * 4 + r] = s; } return o; },
-  ident() { const o = new Float32Array(16); o[0] = o[5] = o[10] = o[15] = 1; return o; },
-  rotY(deg) { const c = cosD(deg), s = sinD(deg), o = M4.ident(); o[0] = c; o[8] = s; o[2] = -s; o[10] = c; return o; },
-  rotX(deg) { const c = cosD(deg), s = sinD(deg), o = M4.ident(); o[5] = c; o[9] = -s; o[6] = s; o[10] = c; return o; },
-  trans(x, y, z) { const o = M4.ident(); o[12] = x; o[13] = y; o[14] = z; return o; },
-  perspective(fovH, aspect, near, far) {
-    const fx = 1 / tanD(fovH / 2), fy = fx * aspect, o = new Float32Array(16);
-    o[0] = fx; o[5] = fy; o[10] = (far + near) / (near - far); o[11] = -1; o[14] = 2 * far * near / (near - far); return o;
-  },
-  lookAt(eye, fwd) {
-    const z = mul(unit(fwd), -1), x = unit(cross([0, 1, 0], z)), y = cross(z, x), o = M4.ident();
-    o[0] = x[0]; o[4] = x[1]; o[8] = x[2]; o[1] = y[0]; o[5] = y[1]; o[9] = y[2]; o[2] = z[0]; o[6] = z[1]; o[10] = z[2];
-    o[12] = -dot(x, eye); o[13] = -dot(y, eye); o[14] = -dot(z, eye); return o;
-  },
-};
-
-class Scene {
-  constructor(canvas) {
-    const gl = this.gl = canvas.getContext("webgl", { alpha: true, antialias: true, premultipliedAlpha: true });
-    if (!gl) return;
-    const sh = (type, src) => { const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s); if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s)); return s; };
-    const prog = this.prog = gl.createProgram();
-    gl.attachShader(prog, sh(gl.VERTEX_SHADER, VERT)); gl.attachShader(prog, sh(gl.FRAGMENT_SHADER, FRAG)); gl.linkProgram(prog);
-    gl.getExtension("OES_element_index_uint");
-    this.loc = Object.fromEntries(["aPos", "aNrm", "aV"].map(a => [a, gl.getAttribLocation(prog, a)]));
-    this.uni = Object.fromEntries(["uModel", "uViewProj", "uColor", "uCam", "uMode", "uSpecPower", "uSpec"].map(u => [u, gl.getUniformLocation(prog, u)]));
-    this.items = [];
-    this.build();
-  }
-
-  upload(mesh) {
-    const gl = this.gl, buf = data => { const b = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, b); gl.bufferData(gl.ARRAY_BUFFER, data, gl.STATIC_DRAW); return b; };
-    const ib = gl.createBuffer(); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ib); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, new Uint32Array(mesh.i), gl.STATIC_DRAW);
-    return { p: buf(new Float32Array(mesh.p)), n: buf(new Float32Array(mesh.n)), v: buf(new Float32Array(mesh.v)), i: ib, count: mesh.i.length };
-  }
-  /** scope: part of the telescope (drawn again for the other telescopes); tint: takes another telescope's colour. */
-  add(mesh, color, { part = "world", mode = 0, specPower = 0, spec = 60, scope = true, tint = false } = {}) {
-    this.items.push({ g: this.upload(mesh), color: color.map(c => c / 255), part, mode, specPower, spec: spec / 255, scope, tint });
-  }
-
-  build() {
-    // Ground: a wide field with range rings and spokes around the tripod; north in red.
-    this.add(new Mesh().disc([0, 0, 0], [0, 1, 0], 3000, 128), [24, 33, 27], { scope: false });
-    const lines = new Mesh(), north = new Mesh();
-    for (const r of [1.5, 3, 6, 12, 24]) {
-      const ring = Array.from({ length: 145 }, (_, i) => [r * Math.sin(i * Math.PI / 72), .004, -r * Math.cos(i * Math.PI / 72)]);
-      lines.ring(ring, [0, .004, 0], .006 * Math.max(1, r / 3));
-    }
-    for (let az = 0; az < 360; az += 30) (az === 0 ? north : lines).cylinder([.8 * sinD(az), .004, -.8 * cosD(az)], [24 * sinD(az), .004, -24 * cosD(az)], az % 90 === 0 ? .012 : .007, 6, false);
-    this.add(lines, [48, 66, 56], { mode: 1, scope: false }); this.add(north, [170, 60, 50], { mode: 1, scope: false });
-    // Tripod.
-    const legs = new Mesh(), tray = new Mesh();
-    for (let i = 0; i < 3; i++) {
-      const a = (i * 120 + 30) * D2R, top = [.12 * Math.sin(a), .97, -.12 * Math.cos(a)], foot = [.68 * Math.sin(a), 0, -.68 * Math.cos(a)];
-      legs.cylinder(top, foot, .022, 12);
-      const mid = add(top, mul(sub(foot, top), .55));
-      tray.cylinder([0, mid[1], 0], mid, .008, 6);
-    }
-    tray.cylinder([0, .40, 0], [0, .43, 0], .16, 24);
-    this.add(legs, [170, 175, 185], { specPower: 40, spec: 120 });
-    this.add(tray, [40, 42, 48], { specPower: 20 });
-    this.add(new Mesh().cylinder([0, .94, 0], [0, 1.0, 0], .19, 32), [40, 42, 48], { specPower: 20 });
-    // Fork (turns in azimuth).
-    const y = PIVOT_Y;
-    this.add(new Mesh().cylinder([0, 1.0, 0], [0, 1.11, 0], .17, 40).box([.14, 1.08, -.09], [.235, 1.52, .09]).cylinder([.14, y, 0], [.235, y, 0], .09, 32),
-      [48, 52, 60], { part: "az", specPower: 30, spec: 70 });
-    this.add(new Mesh().cylinder([0, 1.11, 0], [0, 1.125, 0], .165, 40).cylinder([.235, y, 0], [.25, y, 0], .05, 24).cylinder([.125, y, 0], [.14, y, 0], .065, 24),
-      [150, 155, 165], { part: "az", specPower: 40, spec: 120 });
-    // Tube (tilts in altitude). At altitude 0 / azimuth 0 it points north (-Z).
-    this.add(new Mesh().cylinder([0, y, .22], [0, y, -.22], .115, 48), [38, 56, 92], { part: "alt", specPower: 60, spec: 110, tint: true });
-    this.add(new Mesh().cylinder([0, y, -.22], [0, y, -.27], .122, 48).cylinder([0, y, .22], [0, y, .255], .108, 40), [175, 180, 190], { part: "alt", specPower: 50, spec: 150 });
-    this.add(new Mesh().disc([0, y, -.2705], [0, 0, -1], .108, 48), [14, 24, 44], { part: "alt", specPower: 90, spec: 220 });
-    this.add(new Mesh().cylinder([0, y, -.27], [0, y, -.285], .036, 24).cylinder([0, y, .255], [0, y, .30], .032, 20).box([-.03, y - .03, .30], [.03, y + .03, .36])
-      .cylinder([0, y + .03, .33], [0, y + .11, .33], .022, 20).cylinder([-.07, y + .145, .06], [-.07, y + .145, -.12], .022, 20).box([-.08, y + .105, -.04], [-.06, y + .13, 0]),
-      [22, 22, 26], { part: "alt", specPower: 30, spec: 60 });
-    this.add(new Mesh().box([.105, y - .035, -.19], [.128, y + .035, .19]), [120, 125, 135], { part: "alt", specPower: 30, spec: 90 });
-    this.beam = this.upload(new Mesh().cone([0, y, -.29], [0, y, -120], .04, .35, 20, false));
-    this.guide = null;
-  }
-
-  /** The dashed green line from the telescope towards the selected object (a scene direction), or none. */
-  setGuide(dir) {
-    const gl = this.gl;
-    if (!gl) return;
-    if (this.guide) { [this.guide.p, this.guide.n, this.guide.v].forEach(b => gl.deleteBuffer(b)); gl.deleteBuffer(this.guide.i); this.guide = null; }
-    if (!dir) return;
-    const m = new Mesh();
-    // Run it out as far as the beam (120). Dashes, gaps and thickness grow with distance so it keeps looking
-    // dashed in perspective, instead of turning into a dense hairline far away.
-    for (let t = .4; t < 120;) {
-      const step = .3 + .12 * t;
-      m.cylinder(add(PIVOT, mul(dir, t)), add(PIVOT, mul(dir, t + step / 2)), .007 + .0025 * t, 6, false);
-      t += step;
-    }
-    this.guide = this.upload(m);
-  }
-
-  /**
-   * others: the other telescopes, [{ pos (on the ground), alt, az, color (0-255), beam }], drawn as this one
-   * with their tubes in their colours.
-   */
-  render(cam, w, h, dpr, az, alt, beam, others = []) {
-    const gl = this.gl;
-    if (!gl) return;
-    const W = Math.round(w * dpr), Hh = Math.round(h * dpr);
-    if (gl.canvas.width !== W || gl.canvas.height !== Hh) { gl.canvas.width = W; gl.canvas.height = Hh; }
-    gl.viewport(0, 0, W, Hh);
-    gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
-    gl.enable(gl.DEPTH_TEST); gl.disable(gl.CULL_FACE); gl.disable(gl.BLEND); gl.depthMask(true);
-    gl.useProgram(this.prog);
-    const vp = M4.mul(M4.perspective(cam.fov, w / h, .05, 8000), M4.lookAt(cam.pos, cam.fwd));
-    gl.uniformMatrix4fv(this.uni.uViewProj, false, vp);
-    gl.uniform3fv(this.uni.uCam, cam.pos);
-    const modelsAt = (base, az, alt) => {
-      const azM = M4.mul(base, M4.rotY(-az)), altM = M4.mul(M4.trans(0, PIVOT_Y, 0), M4.mul(M4.rotX(alt), M4.trans(0, -PIVOT_Y, 0)));
-      return { world: base, az: azM, alt: M4.mul(azM, altM) };
-    };
-    const models = modelsAt(M4.ident(), az, alt);
-    const draw = (g, model, color, mode, specPower = 0, spec = 0) => {
-      gl.uniformMatrix4fv(this.uni.uModel, false, model);
-      gl.uniform3fv(this.uni.uColor, color); gl.uniform1i(this.uni.uMode, mode);
-      gl.uniform1f(this.uni.uSpecPower, specPower); gl.uniform1f(this.uni.uSpec, spec);
-      const attr = (loc, b, size) => { if (loc < 0) return; gl.bindBuffer(gl.ARRAY_BUFFER, b); gl.enableVertexAttribArray(loc); gl.vertexAttribPointer(loc, size, gl.FLOAT, false, 0, 0); };
-      attr(this.loc.aPos, g.p, 3); attr(this.loc.aNrm, g.n, 3); attr(this.loc.aV, g.v, 1);
-      gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, g.i);
-      gl.drawElements(gl.TRIANGLES, g.count, gl.UNSIGNED_INT, 0);
-    };
-    for (const it of this.items) draw(it.g, models[it.part], it.color, it.mode, it.specPower, it.spec);
-    const otherModels = others.map(o => modelsAt(M4.trans(o.pos[0], o.pos[1], o.pos[2]), o.az, o.alt));
-    others.forEach((o, i) => {
-      const tube = o.color.map(c => c / 255 * .55);
-      for (const it of this.items) if (it.scope) draw(it.g, otherModels[i][it.part], it.tint ? tube : it.color, it.mode, it.specPower, it.spec);
-    });
-    if (this.guide) draw(this.guide, models.world, [70 / 255, 210 / 255, 125 / 255], 1);
-    if (beam || others.some(o => o.beam)) {
-      gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE); gl.depthMask(false);
-      if (beam) draw(this.beam, models.alt, beam.map(c => c / 255), 2);
-      others.forEach((o, i) => { if (o.beam) draw(this.beam, otherModels[i].alt, o.color.map(c => c / 255 * .8), 2); });
-      gl.depthMask(true); gl.disable(gl.BLEND);
-    }
-  }
-}
-
 // --- the view ----------------------------------------------------------------------------------------------
 class SkyView {
   constructor({ back, gl, front, area, api, onLoaded, onSelect, onContext, onFollowChanged }) {
@@ -488,7 +272,7 @@ class SkyView {
     this.front = front.getContext("2d");
     try { this.scene = new Scene(gl); } catch (e) { console.warn("No 3D telescope:", e); this.scene = null; }
     this.cam = new Camera();
-    Object.assign(this, { viewAz: 180, viewAlt: 6, fov: 90, distance: 5, shownAz: 0, shownAlt: 0, timeOffset: 0 });
+    Object.assign(this, { viewAz: 180, viewAlt: 6, fov: 90, distance: 4.2, shownAz: 0, shownAlt: 0, timeOffset: 0 });
     this.opts = {}; this.site = null; this.telescope = null; this.selected = null;
     this.objects = []; this.byId = new Map(); this.lines = []; this.conLabels = [];
     this.bodies = null; this.bodiesMs = 0; this.bodiesPending = false;
@@ -728,7 +512,7 @@ class SkyView {
     this.lookAt(p.alt, p.az, 60);
     return true;
   }
-  resetCamera() { this.fov = 90; this.distance = 5; this.invalidate(); }
+  resetCamera() { this.fov = 90; this.distance = 4.2; this.invalidate(); }
   resize() {
     const r = this.area.getBoundingClientRect(), dpr = devicePixelRatio || 1;
     this.w = Math.max(1, r.width); this.h = Math.max(1, r.height); this.dpr = dpr;
@@ -805,7 +589,7 @@ class SkyView {
       this.renderBack(wx);
       if (this.scene) this.scene.render(this.cam, this.w, this.h, this.dpr, this.shownAz, this.shownAlt,
         this.telescope ? (this.telescope.slewing ? [255, 205, 100] : [255, 150, 50]) : null,
-        this.otherPlaces().map(({ o, pos }) => ({ pos, alt: o.shownAlt, az: o.shownAz, color: o.color, beam: true })));
+        this.otherPlaces().map(({ o, pos }) => ({ pos, alt: o.shownAlt, az: o.shownAz, color: o.color, beam: true })), this.fieldLight);
       this.drawn = { az: this.shownAz, alt: this.shownAlt, viewAz: this.viewAz, viewAlt: this.viewAlt, ms: this.chartMs };
       for (const o of this.others) { o.drawnAz = o.shownAz; o.drawnAlt = o.shownAlt; }
     }
@@ -1012,6 +796,10 @@ class SkyView {
       this.hits.push({ x: p[0], y: p[1], r, o: obj, mag: b.mag - 10 }); // planets win ties
       this.labels.push({ text: b.name, x: p[0], y: p[1], offset: r + 3, color: C.planetLabel, size: 12.5, priority: 100 });
     }
+
+    // What lights the field and the telescope in it (scene.js).
+    const moonBody = this.body("Moon");
+    this.fieldLight = { sun: sunDir, sunAlt, moon: moonBody ? S(apply(m, moonBody.v)) : null, moonLight, cover: wx ? coverOf(wx) : 0, color: sky };
 
     // Clouds; the Sun and Moon light up the clouds in front of them.
     if (wx) {

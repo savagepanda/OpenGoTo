@@ -71,7 +71,7 @@ def main():
     # No server to fetch the world's clouds from: the demo's Earth has none (and says nothing about them).
     js = replace(js, 'fetchBytes: path => fetch("api/" + path, { headers: { "X-Key": KEY } }),', "fetchBytes: null,", "desk.js")
     write(os.path.join(OUT, "assets", "desk.js"), js)
-    for name in ("globe.js", "sky.js", "cosmos.js", "map.js", "camera.js", "desk.css"):
+    for name in ("globe.js", "scene.js", "sky.js", "cosmos.js", "map.js", "camera.js", "desk.css"):
         shutil.copyfile(os.path.join(PAGES, name), os.path.join(OUT, "assets", name))
     textures = os.path.join(OUT, "assets", "textures")
     shutil.rmtree(textures, ignore_errors=True)
